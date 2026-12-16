@@ -15,7 +15,7 @@ import { initShared, watchReports, addReport, voteReport, onAdmin, adminSignIn, 
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip } from './voice.js';
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.1'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '27'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '28'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -78,6 +78,32 @@ function useStored(key, initial) {
 }
 
 const speak = (keys, enabled) => { if (enabled) say(keys); };
+
+/* ---------------- locations people send (WhatsApp, Google Maps, geo:, our own links) ---------------- */
+const SITE = 'https://kurdwaze-barzan.vercel.app';
+const placeLink = (p, name) => `${SITE}/?at=${p[0].toFixed(6)},${p[1].toFixed(6)}${name ? `&n=${encodeURIComponent(name)}` : ''}`;
+function parseLocation(raw) {
+  if (!raw) return null;
+  let s = String(raw).trim();
+  try { s = decodeURIComponent(s.replace(/\+/g, ' ')); } catch { /* keep as is */ }
+  const ok = (a, b) => { a = +a; b = +b; return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180 && !(a === 0 && b === 0) ? [a, b] : null; };
+  const nm = s.match(/[?&]n=([^&]+)/); const lab = s.match(/\(([^)]+)\)\s*$/);
+  const gp = s.match(/\/maps\/place\/([^/@?]+)/); // Google: /maps/place/<name>/@…
+  const label = (nm && nm[1]) || (lab && lab[1]) || (gp && gp[1].trim()) || '';
+  const N = '(-?\\d{1,2}(?:\\.\\d+)?)\\s*,\\s*(-?\\d{1,3}(?:\\.\\d+)?)';
+  const tries = [
+    new RegExp(`[?&](?:q|query|destination|daddr|ll|at|center|loc)=(?:loc:)?\\s*${N}`, 'i'),
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    new RegExp(`@${N}`),
+    new RegExp(`^geo:${N}`, 'i'),
+    /mlat=(-?\d+\.\d+)&mlon=(-?\d+\.\d+)/,
+    new RegExp(`^${N}$`), // plain "35.56, 45.43"
+  ];
+  for (const r of tries) { const m = s.match(r); if (m) { const p = ok(m[1], m[2]); if (p) return { pos: p, label }; } }
+  const q = s.match(/[?&](?:q|query|destination|daddr)=([^&]+)/i);
+  if (q) { const t = q[1].trim(); if (t && !/^-?\d/.test(t)) return { query: t }; }
+  return null;
+}
 
 /* ---------------- sunrise / sunset (for the automatic dark map) ---------------- */
 function sunTimes(date, lat, lng) {
@@ -894,6 +920,41 @@ function App() {
       }
     }, 1400);
   };
+  // a location someone sent: open it on the map (asks first if a trip is running)
+  const lastIncoming = useRef('');
+  const openIncoming = async (url) => {
+    if (!url || url === lastIncoming.current) return;
+    lastIncoming.current = url;
+    let r = parseLocation(url);
+    if (!r && /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl|g\.co)\//i.test(url)) { // short Google link: ask our server where it leads
+      try { const d = await (await fetch(`/api/resolve?u=${encodeURIComponent(url)}`)).json(); r = d.lat != null ? { pos: [d.lat, d.lng], label: '' } : parseLocation(d.url); } catch { /* offline */ }
+    }
+    if (!r) { flash('ئەم لۆکەیشنە نەناسرایەوە', 'err'); return; }
+    if (navNow.current) { if (!window.confirm('ڕێنیشاندان بوەستێت و ئەم شوێنە بکرێتەوە؟')) return; stopNav(); }
+    if (r.query) { setQuery(r.query); setSheet('search'); return; }
+    const p = r.pos;
+    setPlace({ name: r.label || '…', address: '', pos: p }); setRouteSets({ car: null, foot: null }); setSheet('place'); setFollow(false);
+    setTimeout(() => M.current?.flyTo(p, 16), 300);
+    if (!r.label) reverseGeocode(p).then((info) => setPlace((cur) => (cur && cur.pos === p ? { ...info, pos: p } : cur)));
+    else reverseGeocode(p).then((info) => setPlace((cur) => (cur && cur.pos === p ? { ...cur, address: info.address } : cur)));
+  };
+  const incomingRef = useRef(openIncoming); incomingRef.current = openIncoming;
+  useEffect(() => {
+    // website link: kurdwaze-barzan.vercel.app/?at=lat,lng&n=name  (or ?q=… / ?loc=…)
+    if (/[?&](at|q|loc)=/.test(location.search)) {
+      const url = location.href;
+      setTimeout(() => incomingRef.current(url), 900);
+      try { history.replaceState(history.state, '', location.pathname + (/[?&]admin\b/.test(location.search) ? '?admin' : '')); } catch { /* ignore */ }
+    }
+    // Android app opened from a shared location (geo:, Google Maps link, our link)
+    const AppP = nativePlugin('App');
+    if (!AppP) return;
+    try { Promise.resolve(AppP.getLaunchUrl?.()).then((d) => d?.url && setTimeout(() => incomingRef.current(d.url), 900)).catch(() => {}); } catch { /* ignore */ }
+    let h = null;
+    try { h = AppP.addListener('appUrlOpen', (e) => incomingRef.current(e?.url)); } catch { /* ignore */ }
+    return () => { if (h) Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {}); };
+  }, []); // eslint-disable-line
+
   const stopNav = () => {
     setNav(null); setDemo(false); setRouteSets({ car: null, foot: null }); setPlace(null); setSheet('home'); setFollow(true);
     stopVoice(); M.current?.resetView();
@@ -1145,7 +1206,7 @@ function App() {
     if (!navInfo) return;
     const dest = place?.name || 'شوێنی مەبەست';
     const here = navView?.pos || pos;
-    const text = `من بەڕێوەم بۆ ${dest}. کاتژمێر ${fmtClock(navInfo.eta)} دەگەم (${fmtDuration(navInfo.remainingSec)} ماوە).` + (here ? `\nشوێنی ئێستام: https://www.openstreetmap.org/?mlat=${here[0].toFixed(5)}&mlon=${here[1].toFixed(5)}#map=16/${here[0].toFixed(5)}/${here[1].toFixed(5)}` : '');
+    const text = `من بەڕێوەم بۆ ${dest}. کاتژمێر ${fmtClock(navInfo.eta)} دەگەم (${fmtDuration(navInfo.remainingSec)} ماوە).` + (here ? `\nشوێنی ئێستام: ${placeLink(here, 'شوێنی ئێستای هاوڕێکەت')}` : '');
     if (navigator.share) navigator.share({ text }).catch(() => {});
     else { navigator.clipboard?.writeText(text); flash('کۆپی کرا — بینێرە بۆ هاوڕێکەت'); }
   };
@@ -1383,7 +1444,7 @@ function App() {
           <div className="kw-actions">
             <button onClick={() => { setPlaces((ps) => ({ ...ps, home: place })); flash('وەک ماڵ پاشەکەوت کرا'); }}><House size={18} />ماڵ</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, work: place })); flash('وەک کار پاشەکەوت کرا'); }}><Briefcase size={18} />کار</button>
-            <button onClick={() => { const url = `https://www.openstreetmap.org/?mlat=${place.pos[0]}&mlon=${place.pos[1]}#map=17/${place.pos[0]}/${place.pos[1]}`; if (navigator.share) navigator.share({ title: place.name, url }).catch(() => {}); else { navigator.clipboard?.writeText(url); flash('لینک کۆپی کرا'); } }}><Share2 size={18} />ناردن</button>
+            <button onClick={() => { const nm = place.name && place.name !== '…' ? place.name : ''; const url = placeLink(place.pos, nm); const text = `📍 ${nm || 'شوێن'}\n${url}`; if (navigator.share) navigator.share({ title: nm || 'Kurd Nakhsha', text }).catch(() => {}); else { navigator.clipboard?.writeText(text); flash('لینک کۆپی کرا — بینێرە بۆ هاوڕێکەت'); } }}><Share2 size={18} />ناردن</button>
           </div>
         </div>
       )}

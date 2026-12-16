@@ -15,11 +15,36 @@ const perms = [
 ];
 const add = perms.filter((p) => !x.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join('\n');
 x = x.replace(/(\s*)<application/, `\n${add}\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />$1<application`);
+// open shared locations in this app: geo: links (WhatsApp, Telegram…), Google Maps links, and our own links
+const filters = `
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="geo" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="maps.google.com" />
+                <data android:scheme="https" android:host="maps.app.goo.gl" />
+                <data android:scheme="https" android:host="kurdwaze-barzan.vercel.app" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.google.com" android:pathPrefix="/maps" />
+                <data android:scheme="https" android:host="goo.gl" android:pathPrefix="/maps" />
+            </intent-filter>
+`;
+if (!x.includes('android:scheme="geo"')) x = x.replace(/(<activity[\s\S]*?)(\n\s*<\/activity>)/, `$1${filters}$2`);
 writeFileSync(f, x);
 
 // version shown in Android settings: 1
 const g = 'android/app/build.gradle';
 let b = readFileSync(g, 'utf8');
-b = b.replace(/versionName "[^"]*"/, 'versionName "1"');
+b = b.replace(/versionName "[^"]*"/, 'versionName "1.1"').replace(/versionCode \d+/, 'versionCode 2');
 writeFileSync(g, b);
 console.log('patched manifest + version');
