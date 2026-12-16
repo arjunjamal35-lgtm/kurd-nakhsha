@@ -30,7 +30,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '20'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '21'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -166,7 +166,7 @@ async function fetchRoadLimits(p) {
 
 /* ---------------- nearby places by category ---------------- */
 const CATEGORIES = [
-  { id: 'fuel', label: 'پەترۆڵخانە', emoji: '⛽', q: '["amenity"="fuel"]' },
+  { id: 'fuel', label: 'بەنزینخانە', emoji: '⛽', q: '["amenity"="fuel"]' },
   { id: 'hospital', label: 'نەخۆشخانە', emoji: '🏥', q: '["amenity"~"^(hospital|clinic)$"]' },
   { id: 'pharmacy', label: 'دەرمانخانە', emoji: '💊', q: '["amenity"="pharmacy"]' },
   { id: 'food', label: 'چێشتخانە', emoji: '🍽️', q: '["amenity"~"^(restaurant|fast_food|cafe)$"]' },
