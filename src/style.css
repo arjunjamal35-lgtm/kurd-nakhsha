@@ -398,3 +398,5 @@ input { -webkit-user-select: text; user-select: text; }
 
 .kw-wa-col { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .kw-ver { font-size: 11px; font-weight: 700; color: var(--muted, #8a94a6); letter-spacing: .3px; }
+
+.kw-route-sub em.kw-truck-tag { background: #b91c1c; color: #fff; margin-inline-end: 6px; }

@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '29'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '30'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -228,9 +228,37 @@ const ROUTERS = {
   car: ['https://routing.openstreetmap.de/routed-car/route/v1/driving', 'https://router.project-osrm.org/route/v1/driving'],
   foot: ['https://routing.openstreetmap.de/routed-foot/route/v1/driving'],
 };
-async function fetchRoutes(from, to, mode = 'car') {
-  let data = null;
-  for (const base of ROUTERS[mode]) {
+// Trucks: Valhalla (FOSSGIS public server) with the truck profile — keeps off roads closed to lorries and
+// respects height/weight/width limits where OpenStreetMap has them. Answer comes in the same (OSRM) shape.
+function decodePolyline6(str) {
+  const out = []; let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, shift = 0, res = 0;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = res & 1 ? ~(res >> 1) : res >> 1;
+      if (k === 0) lat += d; else lng += d;
+    }
+    out.push([lng / 1e6, lat / 1e6]);
+  }
+  return out;
+}
+async function fetchTruckData(from, to) {
+  const q = { locations: [{ lat: from[0], lon: from[1] }, { lat: to[0], lon: to[1] }], costing: 'truck', alternates: 2, format: 'osrm', directions_options: { units: 'kilometers' } };
+  const r = await fetch(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`);
+  if (!r.ok) throw new Error('truck');
+  const d = await r.json();
+  if (d.code !== 'Ok' || !d.routes?.length) throw new Error('truck');
+  d.routes.forEach((rt) => { if (typeof rt.geometry === 'string') rt.geometry = { coordinates: decodePolyline6(rt.geometry) }; });
+  return d;
+}
+
+async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan') {
+  let data = null, truck = false;
+  if (mode === 'car' && vehicle === 'truck') {
+    try { data = await fetchTruckData(from, to); truck = true; } catch { /* fall back to the normal car route */ }
+  }
+  for (const base of data ? [] : ROUTERS[mode]) {
     try {
       const r = await fetch(`${base}/${from[1]},${from[0]};${to[1]},${to[0]}?alternatives=${mode === 'car' ? 3 : 'false'}&overview=full&geometries=geojson&steps=true`);
       if (!r.ok) continue;
@@ -252,7 +280,7 @@ async function fetchRoutes(from, to, mode = 'car') {
     const named = steps.filter((s) => streetName(s)).sort((a, b) => b.distance - a.distance)[0];
     // walking: use a steady 4.8 km/h if the server returns an unrealistic time
     const duration = mode === 'foot' ? Math.max(rt.duration, rt.distance / 1.33) : rt.duration;
-    return { id: i, mode, coords, cum, steps: clean, distance: rt.distance, duration, via: named ? streetName(named) : '' };
+    return { id: i, mode, coords, cum, steps: clean, distance: rt.distance, duration, via: named ? streetName(named) : '', truck };
   });
 }
 
@@ -912,7 +940,7 @@ function App() {
     const from = getOrigin();
     setRecents((old) => [{ name: p.name, address: p.address, pos: p.pos }, ...old.filter((x) => haversine(x.pos, p.pos) > 30)].slice(0, 8));
     ['car', 'foot'].forEach((m) => {
-      fetchRoutes(from, p.pos, m)
+      fetchRoutes(from, p.pos, m, vehicle)
         .then((rs) => setRouteSets((s) => ({ ...s, [m]: rs })))
         .catch(() => setRouteSets((s) => ({ ...s, [m]: 'error' })));
     });
@@ -1022,7 +1050,7 @@ function App() {
       if (off >= 3 && Date.now() - lastReroute.current > 12000) {
         lastReroute.current = Date.now();
         flash('ڕێگای نوێ دەدۆزرێتەوە…', 'warn'); speak(['rerouting'], voiceOn);
-        fetchRoutes(pos, r.coords[r.coords.length - 1], r.mode).then((rs) => { setNav((n) => n && { ...n, route: rs[0], along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 }); }).catch(() => {});
+        fetchRoutes(pos, r.coords[r.coords.length - 1], r.mode, r.truck ? 'truck' : vehicle).then((rs) => { setNav((n) => n && { ...n, route: rs[0], along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 }); }).catch(() => {});
       }
       setNav((n) => n && { ...n, offCount: off, offDist: snap.dist });
       return;
@@ -1484,7 +1512,7 @@ function App() {
           {routes.map((r, i) => (
             <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''}`} onClick={() => setRouteIdx(i)}>
               <div className="kw-route-main"><b>{fmtDuration(r.duration)}</b><span>{fmtDist(r.distance)}</span></div>
-              <div className="kw-route-sub">{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}{i === 0 && routes.length > 1 && <em>خێراترین</em>}</div>
+              <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}{i === 0 && routes.length > 1 && <em>خێراترین</em>}</div>
               <div className="kw-route-eta">گەیشتن {fmtClock(new Date(Date.now() + r.duration * 1000))}</div>
             </button>
           ))}
