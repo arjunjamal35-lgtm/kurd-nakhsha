@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '31'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '32'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -121,25 +121,107 @@ function sunTimes(date, lat, lng) {
   return { rise: toMs(Jt - w / 360), set: toMs(Jt + w / 360) };
 }
 
-/* ---------------- place search ---------------- */
+/* ---------------- place search (Kurdish, Arabic and Latin) ---------------- */
+// Kurdish letters and their Arabic look-alikes, so "سلێمانی" also finds "سليماني"
+const TO_ARABIC = { 'ک': 'ك', 'ی': 'ي', 'ێ': 'ي', 'ە': 'ه', 'ۆ': 'و', 'ڵ': 'ل', 'ڕ': 'ر', 'ڤ': 'ف' };
+const toArabic = (t) => t.replace(/[کیێەۆڵڕڤ]/g, (c) => TO_ARABIC[c]);
+// Kurdish/Arabic script -> Latin, so "پارکی ئازادی" also finds "Azadi Park"
+const LAT = { 'ا': 'a', 'آ': 'a', 'أ': 'a', 'إ': 'i', 'ب': 'b', 'پ': 'p', 'ت': 't', 'ث': 's', 'ج': 'j', 'چ': 'ch', 'ح': 'h', 'خ': 'kh', 'د': 'd', 'ذ': 'z', 'ر': 'r', 'ڕ': 'r', 'ز': 'z', 'ژ': 'zh', 'س': 's', 'ش': 'sh', 'ص': 's', 'ض': 'z', 'ط': 't', 'ظ': 'z', 'ع': '', 'غ': 'gh', 'ف': 'f', 'ڤ': 'v', 'ق': 'q', 'ک': 'k', 'ك': 'k', 'گ': 'g', 'ل': 'l', 'ڵ': 'l', 'م': 'm', 'ن': 'n', 'ه': 'h', 'ە': 'a', 'ة': 'a', 'و': 'w', 'ۆ': 'o', 'ی': 'i', 'ي': 'i', 'ى': 'a', 'ێ': 'e', 'ئ': '', 'ء': '' };
+function toLatin(t) {
+  return t.replace(/[؀-ۿ]/g, (c) => (c in LAT ? LAT[c] : ''))
+    .replace(/(^|[^a-z])w(?=[^aeiou]|$)/g, '$1u').replace(/([^aeiou ])w([^aeiou]|$)/g, '$1u$2') // و between consonants is "u"
+    .replace(/\s+/g, ' ').trim();
+}
+// compare names across scripts: Latin skeleton without vowels
+const skel = (t) => toLatin(String(t || '').toLowerCase()).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, '').replace(/[aeiouyw]/g, '').replace(/(.)\1+/g, '$1').trim();
+const hasArabicScript = (t) => /[؀-ۿ]/.test(t);
+
+// words that mean a kind of place, in Kurdish, Arabic and English
+const CAT_WORDS = {
+  fuel: /بەنزین|بنزین|پەترۆڵ|بترول|محطة|وقود|كازية|fuel|petrol|gas station|benzin/i,
+  hospital: /نەخۆشخانە|مستشفى|مستشفي|نەخۆشخانه|کلینیک|عيادة|hospital|clinic/i,
+  pharmacy: /دەرمانخانە|دەرمان خانە|صيدلية|صيدليه|pharmacy|drugstore/i,
+  food: /چێشتخانە|خواردن|مطعم|كافيه|کافێ|restaurant|cafe|food/i,
+  bank: /بانک|بنك|مصرف|صراف|atm/i,
+  mosque: /مزگەوت|مسجد|جامع|mosque/i,
+  parking: /پارکینگ|وەستگە|موقف|parking/i,
+};
+
+async function photon(q, lat, lon, signal) {
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${lat}&lon=${lon}&bbox=${IRAQ_BBOX}`, { signal });
+  if (!r.ok) return [];
+  const d = await r.json();
+  return (d.features || []).map((f) => {
+    const p = f.properties || {};
+    const sub = [p.street, p.district, p.city || p.county, p.state].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== p.name);
+    return { id: `${(p.osm_type || '').toLowerCase()}${p.osm_id}`, name: p.name || p.street || p.city || q, address: sub.join('، '), pos: [f.geometry.coordinates[1], f.geometry.coordinates[0]], names: [p.name] };
+  });
+}
+async function nominatim(q, lat, lon, signal) {
+  const box = `${lon - 0.6},${lat + 0.6},${lon + 0.6},${lat - 0.6}`;
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&countrycodes=iq&namedetails=1&addressdetails=1&accept-language=ckb,ar,en&viewbox=${box}&q=${encodeURIComponent(q)}`, { signal });
+  if (!r.ok) return [];
+  const d = await r.json();
+  return d.map((x) => {
+    const n = x.namedetails || {}; const a = x.address || {};
+    const name = n['name:ckb'] || n['name:ku-Arab'] || n.name || x.display_name.split(',')[0];
+    const other = [n['name:en'], n['name:ar'], n['name:ku'], n.name].filter((v) => v && v !== name);
+    const sub = [a.road, a.suburb || a.neighbourhood, a.city || a.town || a.village, a.state].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i && v !== name);
+    return { id: `${(x.osm_type || '')[0] || 'x'}${x.osm_id || x.place_id}`, name, address: sub.join('، '), pos: [+x.lat, +x.lon], names: [name, ...other], alt: other[0] || '', imp: x.importance || 0 };
+  });
+}
+
 async function searchPlaces(q, near, signal) {
   const [lat, lon] = near || DEFAULT_CENTER;
-  try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=8&lat=${lat}&lon=${lon}&bbox=${IRAQ_BBOX}`, { signal });
-    if (r.ok) {
-      const d = await r.json();
-      const items = (d.features || []).map((f) => {
-        const p = f.properties || {};
-        const sub = [p.street, p.district, p.city || p.county, p.state].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== p.name);
-        return { id: `${p.osm_type}${p.osm_id}`, name: p.name || p.street || p.city || q, address: sub.join('، '), pos: [f.geometry.coordinates[1], f.geometry.coordinates[0]] };
-      });
-      if (items.length) return items;
+  // coordinates or a map link pasted into the search box
+  const loc = parseLocation(q);
+  if (loc?.pos) return [{ id: 'loc', name: loc.label || 'شوێنی دیاریکراو', address: `${loc.pos[0].toFixed(5)}, ${loc.pos[1].toFixed(5)}`, pos: loc.pos }];
+  // the same words in other scripts
+  const variants = [q];
+  if (hasArabicScript(q)) { const ar = toArabic(q); if (ar !== q) variants.push(ar); const la = toLatin(q); if (la.length > 2) variants.push(la); }
+  const jobs = [...variants.map((v) => photon(v, lat, lon, signal)), nominatim(q, lat, lon, signal)];
+  if (variants[1]) jobs.push(nominatim(variants[1], lat, lon, signal));
+  // a kind of place ("دەرمانخانە", "صيدلية", "pharmacy"): nearest ones first
+  const cat = CATEGORIES.find((c) => CAT_WORDS[c.id]?.test(q));
+  if (cat) jobs.push(fetchNearby(cat, [lat, lon]).then((xs) => xs.slice(0, 12).map((x) => ({ ...x, isCat: true }))));
+  const settled = await Promise.allSettled(jobs);
+  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  const all = settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : []));
+  if (!all.length && settled.every((s) => s.status === 'rejected')) throw new Error('search');
+  // merge: same place from two sources (same id, or same name within 120 m)
+  // which name to show: Kurdish first, then Arabic, then Latin
+  const rank = (t) => (/[ێۆڵڕەڤگچپژ]|ی|ک/.test(t || '') ? 3 : hasArabicScript(t) ? 2 : 1);
+  const words = (t) => skel(t).split(' ').filter((w) => w.length >= 2);
+  const out = [];
+  for (const x of all) {
+    const xw = words(x.name);
+    const dup = out.find((y) => y.id === x.id || (haversine(y.pos, x.pos) < 150 && (skel(y.name) === skel(x.name) || words(y.name).some((w) => xw.includes(w)))));
+    if (dup) {
+      dup.names = [...(dup.names || [dup.name]), ...(x.names || [x.name])];
+      if (rank(x.name) > rank(dup.name)) dup.name = x.name;
+      if (!dup.address && x.address) dup.address = x.address;
+      dup.imp = Math.max(dup.imp || 0, x.imp || 0); dup.isCat = dup.isCat || x.isCat; dup.emoji = dup.emoji || x.emoji;
+      continue;
     }
-  } catch (e) { if (e.name === 'AbortError') throw e; }
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=iq&accept-language=ckb,ar,en&q=${encodeURIComponent(q)}`, { signal });
-  if (!r.ok) throw new Error('search');
-  const d = await r.json();
-  return d.map((x) => { const parts = x.display_name.split(','); return { id: x.place_id, name: parts[0], address: parts.slice(1, 4).join('،'), pos: [+x.lat, +x.lon] }; });
+    out.push({ ...x, names: x.names || [x.name] });
+  }
+  // one other-script name under the main one (e.g. "Azadi Park")
+  out.forEach((x) => { x.alt = [...new Set(x.names)].find((n) => n && n !== x.name && rank(n) !== rank(x.name)) || ''; });
+  // rank: how well the name matches (in any script), then how near it is
+  const qs = skel(q);
+  const score = (x) => {
+    const ns = (x.names?.length ? x.names : [x.name]).map(skel).filter(Boolean);
+    let m = 0;
+    for (const n of ns) { if (n === qs) m = Math.max(m, 4); else if (n.startsWith(qs)) m = Math.max(m, 3); else if (n.includes(qs)) m = Math.max(m, 2); else {
+        const qw = qs.split(' ').filter((w) => w.length > 1), nw = n.split(' ');
+        if (qw.length && qw.every((w) => nw.some((t) => t.startsWith(w)))) m = Math.max(m, 3); // all words, any order ("پارکی ئازادی" = "Azadi Park")
+        else if (qw.some((w) => n.includes(w))) m = Math.max(m, 1);
+      } }
+    const km = haversine([lat, lon], x.pos) / 1000;
+    return m * 2 + (x.isCat ? 3 : 0) + (x.imp || 0) - Math.log10(1 + km);
+  };
+  return out.map((x) => ({ ...x, address: x.alt && !x.address.includes(x.alt) ? [x.alt, x.address].filter(Boolean).join(' · ') : x.address, _s: score(x) }))
+    .sort((a, b) => b._s - a._s).slice(0, 15);
 }
 
 async function reverseGeocode(pos) {
@@ -857,7 +939,14 @@ function App() {
     const ctrl = new AbortController();
     const t = setTimeout(async () => {
       setSearching(true);
-      try { setResults(await searchPlaces(q, pos || M.current?.getCenter(), ctrl.signal)); }
+      try {
+        const found = await searchPlaces(q, pos || M.current?.getCenter(), ctrl.signal);
+        const qs = skel(q);
+        const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...recents]
+          .filter((x) => x && qs && [x.name, x.address].some((t) => skel(t).includes(qs)))
+          .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
+        setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
+      }
       catch (e) { if (e.name !== 'AbortError') flash('کێشەی ئینتەرنێت هەیە', 'err'); }
       finally { setSearching(false); }
     }, 350);
@@ -1457,7 +1546,7 @@ function App() {
           <div className="kw-full-body">
             {results.map((r) => (
               <button key={r.id} className="kw-row" onClick={() => openPlace(r)}>
-                <span className="kw-row-ic pin"><MapPin size={18} /></span>
+                <span className="kw-row-ic pin">{r.mine ? <Clock size={18} /> : r.emoji ? <span style={{ fontSize: 17 }}>{r.emoji}</span> : <MapPin size={18} />}</span>
                 <span className="kw-row-txt"><b>{r.name}</b><small>{r.address}</small></span>
                 {pos && <span className="kw-row-dist">{fmtDist(haversine(pos, r.pos))}</span>}
               </button>
