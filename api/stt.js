@@ -38,9 +38,11 @@ async function readBody(req) {
 export default async function handler(req, res) {
   if (!allowed(req)) return res.status(403).json({ error: 'forbidden' });
   res.setHeader('Cache-Control', 'no-store');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   let key;
   try { key = JSON.parse(process.env.GOOGLE_STT_KEY || ''); } catch { key = null; }
+  // GET = "is voice search set up?" (the app hides the microphone when it is not)
+  if (req.method === 'GET') return res.status(200).json({ on: !!(key?.private_key && key?.client_email) });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   if (!key?.private_key || !key?.client_email) return res.status(501).json({ error: 'not_configured' });
   try {
     const audio = await readBody(req);

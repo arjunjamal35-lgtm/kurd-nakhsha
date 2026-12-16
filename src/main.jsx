@@ -30,7 +30,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '17'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '20'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -69,6 +69,22 @@ function useStored(key, initial) {
 }
 
 const speak = (keys, enabled) => { if (enabled) say(keys); };
+
+/* ---------------- sunrise / sunset (for the automatic dark map) ---------------- */
+function sunTimes(date, lat, lng) {
+  const r = Math.PI / 180;
+  const n = Math.round(date / 864e5 + 2440587.5 - 2451545.0 + lng / 360); // today's solar noon (not tomorrow's in the afternoon)
+  const Js = n - lng / 360;
+  const M = (357.5291 + 0.98560028 * Js) % 360;
+  const C = 1.9148 * Math.sin(M * r) + 0.02 * Math.sin(2 * M * r) + 0.0003 * Math.sin(3 * M * r);
+  const L = (M + C + 180 + 102.9372) % 360;
+  const Jt = 2451545.0 + Js + 0.0053 * Math.sin(M * r) - 0.0069 * Math.sin(2 * L * r);
+  const dec = Math.asin(Math.sin(L * r) * Math.sin(23.4397 * r));
+  const cosw = (Math.sin(-0.833 * r) - Math.sin(lat * r) * Math.sin(dec)) / (Math.cos(lat * r) * Math.cos(dec));
+  const w = Math.acos(Math.max(-1, Math.min(1, cosw))) / r;
+  const toMs = (J) => (J - 2440587.5) * 864e5;
+  return { rise: toMs(Jt - w / 360), set: toMs(Jt + w / 360) };
+}
 
 /* ---------------- place search ---------------- */
 async function searchPlaces(q, near, signal) {
@@ -360,8 +376,11 @@ function App() {
   const closeMenu = () => setSheet(menuFrom.current === 'nav' && !nav ? 'home' : menuFrom.current || 'home');
 
   const [, setClockTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setClockTick((n) => n + 1), 600000); return () => clearInterval(t); }, []);
-  const dark = theme === 'dark' || (theme === 'auto' && (new Date().getHours() >= 18 || new Date().getHours() < 6));
+  useEffect(() => { const t = setInterval(() => setClockTick((n) => n + 1), 60000); return () => clearInterval(t); }, []);
+  // automatic: dark from sunset to sunrise where you are (e.g. 16:47 in December, 19:17 in June in Sulaymaniyah)
+  const sunAt = pos || DEFAULT_CENTER;
+  const night = (() => { const now = Date.now(); const t = sunTimes(now, sunAt[0], sunAt[1]); return now < t.rise || now > t.set; })();
+  const dark = theme === 'dark' || (theme === 'auto' && night);
   const flash = useCallback((text, kind = 'ok') => setToast({ text, kind, t: Date.now() }), []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3000); return () => clearTimeout(t); }, [toast]);
 
@@ -494,6 +513,10 @@ function App() {
     setSheet('place');
     const info = await reverseGeocode(p);
     setPlace((cur) => (cur && cur.pos === p ? { ...info, pos: p } : cur));
+    // saved as home/work (or routed to) before the name arrived: give those the real name too
+    const fix = (x) => (x && x.pos === p && x.name === '…' ? { ...x, ...info, pos: p } : x);
+    setPlaces((ps) => ({ home: fix(ps.home), work: fix(ps.work) }));
+    setRecents((rs) => rs.map(fix));
   }, [nav]);
   handlersRef.current = {
     onUserMove: () => { setFollow(false); lastTouch.current = Date.now(); },
@@ -676,7 +699,7 @@ function App() {
         if (loc.accuracy > 80 && lastFix.current) return;
         lastFixAt.current = Date.now(); gpsLostSaid.current = false;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
-      }).catch(() => { watchId.current = null; });
+      }).then((id) => { if (watchId.current === 'native') watchId.current = id; }).catch(() => { watchId.current = null; });
       return;
     }
     watchId.current = navigator.geolocation.watchPosition(
@@ -691,14 +714,44 @@ function App() {
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   }, [handleFix, flash]);
+  const lastMoveAt = useRef(Date.now());
+  useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
+  const navNow = useRef(null); navNow.current = nav;
+  useEffect(() => {
+    if (!BgGeo) return;
+    const t = setInterval(() => {
+      const idle = document.visibilityState === 'hidden' && !navNow.current && Date.now() - lastMoveAt.current > 15 * 60000;
+      if (idle && watchId.current && watchId.current !== 'native') { BgGeo.removeWatcher({ id: watchId.current }).catch(() => {}); watchId.current = null; setGpsState('idle'); }
+    }, 60000);
+    const back = () => { if (document.visibilityState === 'visible' && watchId.current == null) { lastMoveAt.current = Date.now(); startGps(false); } };
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
+  }, []); // eslint-disable-line
   useEffect(() => { startGps(false); return () => { if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current); }; }, []); // eslint-disable-line
 
   // keep the screen awake while navigating
+  // (Wake Lock where the phone supports it, otherwise a tiny silent looping video, which also keeps the screen on in the Android app)
   useEffect(() => {
-    if (!nav || !navigator.wakeLock) return;
-    let lock = null;
-    navigator.wakeLock.request('screen').then((l) => { lock = l; }).catch(() => {});
-    return () => { lock?.release?.(); };
+    if (!nav) return;
+    let lock = null, video = null, alive = true;
+    const useVideo = () => {
+      if (video) return;
+      video = document.createElement('video');
+      Object.assign(video, { src: '/keepawake.mp4', muted: true, loop: true, playsInline: true });
+      video.setAttribute('playsinline', ''); video.setAttribute('muted', '');
+      video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0';
+      document.body.appendChild(video);
+      video.play().catch(() => {});
+    };
+    const grab = () => {
+      if (!alive || document.visibilityState !== 'visible') return;
+      if (navigator.wakeLock) navigator.wakeLock.request('screen').then((l) => { lock = l; }).catch(useVideo);
+      else useVideo();
+      if (video) video.play().catch(() => {});
+    };
+    grab();
+    document.addEventListener('visibilitychange', grab); // the lock is dropped when the app is hidden: take it again on return
+    return () => { alive = false; document.removeEventListener('visibilitychange', grab); lock?.release?.(); if (video) { video.pause(); video.remove(); } };
   }, [!!nav]); // eslint-disable-line
 
   /* ----- search ----- */
@@ -718,6 +771,9 @@ function App() {
 
   // voice search: record a few seconds, send to /api/stt (Google, Sorani ckb-IQ); fall back to the phone's own recogniser
   const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  // Sorani voice search needs the Google key on Vercel; without it the microphone would only fail, so it is hidden
+  const [sttOn, setSttOn] = useState(false);
+  useEffect(() => { fetch('/api/stt').then((r) => (r.ok ? r.json() : {})).then((d) => setSttOn(!!d.on)).catch(() => {}); }, []);
   const recRef = useRef(null);
   const browserVoice = () => {
     if (!SR) { flash('ئەم مۆبایلە گەڕانی دەنگی پشتگیری ناکات', 'err'); return; }
@@ -758,6 +814,14 @@ function App() {
     rec.start();
     setTimeout(() => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); }, 6000);
   };
+
+  // places saved earlier with no name ("…"): look the name up once
+  useEffect(() => {
+    ['home', 'work'].forEach((k) => {
+      const p = places[k];
+      if (p && (!p.name || p.name === '…')) reverseGeocode(p.pos).then((info) => setPlaces((ps) => (ps[k] && ps[k].pos === p.pos ? { ...ps, [k]: { ...ps[k], ...info, pos: p.pos } } : ps)));
+    });
+  }, []); // eslint-disable-line
 
   const removeRecent = (i) => setRecents((rs) => rs.filter((_, k) => k !== i));
 
@@ -803,7 +867,7 @@ function App() {
       const toNext = first.along;
       const t = matchingClip(toNext);
       const key = `${route.id}-1-${route.distance}`;
-      if (t && toNext > MODES[route.mode].near * 1.3) {
+      if (t && toNext > MODES[route.mode].near * 1.3 && toNext <= (route.mode === 'car' ? 1050 : 350)) {
         say([distKey(t), ...maneuverKeys(first)]);
         spoken.current[key + 'f'] = 1;
         if (t <= 150) spoken.current[key + 'n'] = 1; // already told, don't repeat right away
@@ -1226,7 +1290,7 @@ function App() {
           />
           <div className="kw-searchbar">
             <button className="kw-searchbar-btn" onClick={() => setSheet('search')}><Search size={22} /><span>بۆ کوێ دەچیت؟</span></button>
-            <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>
+            {sttOn && <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>}
           </div>
           {homeMode !== 'mini' && <div className="kw-shortcuts">
             <Shortcut icon={House} label="ماڵ" place={places.home} onGo={(p) => planRoute({ ...p, name: 'ماڵ' })} onSet={() => { setSavingFor('home'); setSheet('search'); }} />
@@ -1252,7 +1316,7 @@ function App() {
           <div className="kw-full-head">
             <button className="kw-icon" onClick={() => { setSheet('home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
             <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
-              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')}><X size={17} /></button> : <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={voiceSearch}><Mic size={18} /></button>}
+              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')}><X size={17} /></button> : sttOn ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={voiceSearch}><Mic size={18} /></button> : null}
             </div>
           </div>
           <div className="kw-full-body">
@@ -1390,7 +1454,7 @@ function App() {
           <aside className="kw-drawer" onClick={(e) => e.stopPropagation()} {...swipeToClose(closeMenu)}>
             <div className="kw-drawer-head"><img src="/icon-192.png" alt="" /><div onClick={() => { adminTaps.current += 1; const left = 5 - adminTaps.current; if (left <= 0) { setShowAdmin(true); if (left === 0) flash(cloud.on ? 'بەشی بەڕێوەبەر کرایەوە ↓' : 'سەرەتا Firebase پێویستە (firebase.json)', cloud.on ? 'ok' : 'err'); } else if (adminTaps.current >= 2) flash(`${left} جاری تر`); }}><b>Kurd Nakhsha</b><small>ڕێگای باشتر بۆ هەمووان</small></div><button className="kw-icon kw-drawer-x" onClick={closeMenu} aria-label="داخستن"><X size={22} /></button></div>
             {(showAdmin || admin) && cloud.on && (
-              <button className="kw-setting kw-admin-row" onClick={() => (admin ? adminSignOut() : adminSignIn().catch((e) => flash(`چوونەژوورەوە سەرکەوتوو نەبوو (${e.code || 'error'})`, 'err')))}>
+              <button className="kw-setting kw-admin-row" onClick={() => (admin ? adminSignOut() : NATIVE ? flash('بۆ بەڕێوەبەر، ئەپەکە لە Chrome بکەرەوە (Google ڕێگە نادات لە ناو ئەپ)', 'warn') : adminSignIn().catch((e) => flash(`چوونەژوورەوە سەرکەوتوو نەبوو (${e.code || 'error'})`, 'err')))}>
                 <span><Crosshair size={19} /> بەڕێوەبەر</span>
                 <small dir="ltr">{isAdmin ? `✓ ${admin} · دەرچوون` : admin ? `${admin.slice(4)} — بەڕێوەبەر نییە · دەرچوون` : 'چوونەژوورەوە بە Google'}</small>
               </button>
