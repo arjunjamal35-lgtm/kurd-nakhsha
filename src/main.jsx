@@ -39,8 +39,12 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '36'; // shown as v1, v2, v3 … — add 1 on every update
-const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
+const APP_VERSION = '38'; // shown as v1, v2, v3 … — add 1 on every update
+// where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
+const DEFAULT_CENTER = (() => {
+  try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
+  return [35.5613, 45.43];
+})();
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
 const PERMANENT = ['camera', 'bump', 'checkpoint']; // stay on the map until removed
@@ -677,6 +681,7 @@ function App() {
   }, [nav]);
   handlersRef.current = {
     onUserMove: () => { setFollow(false); lastTouch.current = Date.now(); },
+    onViewMove: (c) => setViewAt(c),
     onLongPress: dropPin,
     onRouteClick: (i) => i != null && setRouteIdx(+i),
   };
@@ -719,11 +724,15 @@ function App() {
   useEffect(() => { if (osmOn && nav?.route && nav.route.distance < 400000) { osmBusy.current = 0; loadOsm(bboxOfRoute(nav.route.coords), osmHaz.at || pos); } }, [nav?.route]); // eslint-disable-line
 
   // only draw markers that are near (thousands of markers would slow the phone)
+  const [focusId, setFocusId] = useState(null); // admin list: the report being opened is always drawn
   const gridKey = pos ? `${pos[0].toFixed(2)},${pos[1].toFixed(2)}` : '';
+  const [viewAt, setViewAt] = useState(null); // centre of the map the user is looking at
+  const viewKey = viewAt ? `${viewAt[0].toFixed(2)},${viewAt[1].toFixed(2)}` : '';
   const visibleReports = useMemo(() => {
-    const c = pos || M.current?.getCenter() || DEFAULT_CENTER;
-    return liveReports.filter((r) => haversine(c, r.pos) < 15000).slice(0, 600);
-  }, [liveReports, gridKey]); // eslint-disable-line
+    const here = pos || DEFAULT_CENTER;
+    const near = (r) => haversine(here, r.pos) < 15000 || (viewAt && haversine(viewAt, r.pos) < 15000) || r.id === focusId;
+    return liveReports.filter(near).slice(0, 800);
+  }, [liveReports, gridKey, viewKey, focusId]); // eslint-disable-line
 
   // traffic: 200 m of the road painted red (100 m each side of the report, following the road)
   const trafficLines = useRef(new Map()); // report id -> coords
@@ -899,6 +908,14 @@ function App() {
     }, 2500);
     return () => clearTimeout(t);
   }, [gpsState]); // eslint-disable-line
+
+  // remember where the user is, so next time the map opens in their own city (Baghdad, Erbil, Basra…)
+  const savedPos = useRef(DEFAULT_CENTER);
+  useEffect(() => {
+    if (!pos || haversine(pos, savedPos.current) < 500) return;
+    savedPos.current = pos;
+    try { localStorage.setItem('kw-last-pos', JSON.stringify([+pos[0].toFixed(4), +pos[1].toFixed(4)])); } catch { /* ignore */ }
+  }, [pos]);
 
   const lastMoveAt = useRef(Date.now());
   useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
@@ -1740,7 +1757,7 @@ function App() {
                       {added.map((r) => {
                         const t = reportById[r.type]; const days = Math.floor((Date.now() - r.t) / 864e5);
                         return (
-                          <button key={r.id} onClick={() => { closeMenu(); setFollow(false); setTimeout(() => M.current?.openReport(r.id, r.pos), 250); }}>
+                          <button key={r.id} onClick={() => { closeMenu(); setFollow(false); setFocusId(r.id); setTimeout(() => M.current?.openReport(r.id, r.pos), 250); }}>
                             <span className="kw-added-ic" style={{ background: t?.color }}>{r.type === 'camera' ? '📷' : r.type === 'bump' ? '〰️' : '🚧'}</span>
                             <span className="kw-added-txt"><b>{t?.label}{r.limit ? ` · ${r.limit}` : ''}</b><small>{r.sub || ''}{r.sub ? ' · ' : ''}{days < 1 ? 'ئەمڕۆ' : `${days} ڕۆژ لەمەوبەر`} · 👍{r.up} 👎{r.down}{pos ? ` · ${fmtDist(haversine(pos, r.pos))}` : ''}</small></span>
                           </button>

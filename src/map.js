@@ -118,6 +118,7 @@ export function createMap(container, center, handlers) {
 
   // user gestures stop the follow camera
   map.on('movestart', (e) => { if (e.originalEvent) handlers.onUserMove?.(); });
+  map.on('moveend', () => { const c = map.getCenter(); handlers.onViewMove?.([c.lat, c.lng]); });
 
   // long-press (touch) or right-click drops a pin
   let pressTimer = null;
@@ -212,7 +213,17 @@ export function createMap(container, center, handlers) {
     // admin list: go to a report and open its card
     openReport(id, pos) {
       map.flyTo({ center: ll(pos), zoom: 17, pitch: 0, bearing: 0 });
-      map.once('moveend', () => { const m = reportMarkers.get(id); if (m && !m.getPopup()?.isOpen()) m.togglePopup(); });
+      let tries = 0;
+      const open = () => {
+        let m = reportMarkers.get(id);
+        if (!m) { // the same place may be shown from another source (OSM / app list): take the closest marker
+          let best = 60;
+          for (const mk of reportMarkers.values()) { const p = mk.getLngLat(); const d = Math.hypot((p.lat - pos[0]) * 111320, (p.lng - pos[1]) * 111320 * Math.cos(pos[0] * Math.PI / 180)); if (d < best) { best = d; m = mk; } }
+        }
+        if (m) { if (!m.getPopup()?.isOpen()) m.togglePopup(); return; }
+        if (++tries < 20) setTimeout(open, 200);
+      };
+      map.once('moveend', () => setTimeout(open, 150));
     },
     flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
     resetView() { map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
