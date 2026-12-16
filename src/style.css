@@ -430,3 +430,6 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-report.kw-bump { width: 42px; height: 42px; border-radius: 10px; margin: 6px; }
 .kw-report.kw-bump > svg { width: 30px; height: 30px; }
 .kw-cam2 { transform: scale(1.25); transform-origin: 50% 100%; }
+
+/* ---------- v39: satellite button ---------- */
+.kw-sat-btn.on { background: #1a8cff; color: #fff; }

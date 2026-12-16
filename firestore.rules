@@ -35,7 +35,10 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt is int
         && request.resource.data.up == 0 && request.resource.data.down == 0;
+      // votes may add one, and may only push the end time later (by at most 13 hours) — nobody can make a report vanish
       allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['up', 'down', 'expiresAt'])
+        && request.resource.data.expiresAt >= resource.data.expiresAt
+        && (request.resource.data.expiresAt == resource.data.expiresAt || request.resource.data.expiresAt <= request.time.toMillis() + 46800000)
         && request.resource.data.up >= resource.data.up && request.resource.data.up <= resource.data.up + 1
         && request.resource.data.down >= resource.data.down && request.resource.data.down <= resource.data.down + 1;
       allow delete: if isAdmin();

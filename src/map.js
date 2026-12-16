@@ -49,6 +49,29 @@ const PALETTES = {
   dark: { bg: '#1b2433', water: '#0e3554', green: '#1e3a2e', building: '#2a3444', motorway: '#c8902a', motorwayCase: '#7a5512', major: '#8a7a45', majorCase: '#4a4128', minor: '#3a4659', minorCase: '#232d3c', rail: '#3a4454' },
 };
 
+let satOn = false;
+const SAT_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const OUR_LAYERS = /^(route|routes|traffic|kw)/;
+let applySat = () => {};
+function makeApplySat(map) {
+  return (on) => {
+    if (on && !map.getSource('sat')) map.addSource('sat', { type: 'raster', tiles: [SAT_TILES], tileSize: 256, maxzoom: 19, attribution: 'Esri, Maxar, Earthstar Geographics' });
+    const layers = map.getStyle()?.layers || [];
+    if (on && !map.getLayer('sat')) {
+      const firstSymbol = layers.find((l) => l.type === 'symbol' && !OUR_LAYERS.test(l.id))?.id;
+      map.addLayer({ id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 150 } }, firstSymbol);
+    }
+    if (map.getLayer('sat')) map.setLayoutProperty('sat', 'visibility', on ? 'visible' : 'none');
+    // street names readable on photos: white text with a dark outline
+    for (const l of layers) {
+      if (l.type !== 'symbol' || OUR_LAYERS.test(l.id)) continue;
+      try {
+        if (on) { map.setPaintProperty(l.id, 'text-color', '#ffffff'); map.setPaintProperty(l.id, 'text-halo-color', 'rgba(0,0,0,0.85)'); map.setPaintProperty(l.id, 'text-halo-width', 1.6); }
+      } catch { /* layer without text */ }
+    }
+  };
+}
+
 function recolor(map, theme) {
   const c = PALETTES[theme];
   const set = (id, prop, val) => { try { map.setPaintProperty(id, prop, val); } catch { /* layer lacks prop */ } };
@@ -80,6 +103,7 @@ export function createMap(container, center, handlers) {
     container, style: STYLE, center: ll(center), zoom: 13, maxPitch: 65,
     attributionControl: false, fadeDuration: 150,
   });
+  applySat = makeApplySat(map);
 
   let theme = 'light';
   let loaded = false;
@@ -138,7 +162,9 @@ export function createMap(container, center, handlers) {
   return {
     map,
     getCenter: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
-    setTheme(t) { theme = t; whenReady(() => recolor(map, t)); },
+    setTheme(t) { theme = t; whenReady(() => { recolor(map, t); if (satOn) applySat(true); }); },
+    // aerial photos under the street names (Esri World Imagery), so every alley and house can be seen
+    setSatellite(on) { satOn = on; whenReady(() => applySat(on)); },
     setUser(pos, heading, kind, vehicle = 'sedan') {
       if (!pos) return;
       const look = kind === 'car' ? `car-${vehicle}` : kind;

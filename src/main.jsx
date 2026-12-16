@@ -5,7 +5,7 @@ import {
   Search, X, Menu, Volume2, VolumeX, LocateFixed, Navigation, House, Briefcase, Clock, MapPin, Flag,
   ArrowUp, CornerUpLeft, CornerUpRight, ArrowUpLeft, ArrowUpRight, Undo2, RotateCw, Car, Moon, Sun,
   Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft,
-  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone,
+  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '38'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '39'; // shown as v1, v2, v3 … — add 1 on every update
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -481,6 +481,7 @@ function App() {
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
+  const [sat, setSat] = useStored('kw-sat', false); // aerial photo map
   const [showAdded, setShowAdded] = useState(false); // admin: list of cameras/bumps/checkpoints people added
   const [vehicle, setVehicle] = useStored('kw-vehicle', 'sedan');
   useEffect(() => { if (!VEHICLES[vehicle]) setVehicle('sedan'); }, [vehicle]); // e.g. the removed pickup
@@ -664,7 +665,8 @@ function App() {
   const [voiceInfo, setVoiceInfo] = useState({ total: 0, ready: 0 });
   useEffect(() => { loadVoice().then(() => setVoiceInfo(voiceStats())); }, [sheet]);
 
-  useEffect(() => { M.current?.setTheme(dark ? 'dark' : 'light'); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
+  useEffect(() => { M.current?.setTheme(dark ? 'dark' : 'light'); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; if (!sat) M.current?.setSatellite(false); }, [dark]); // eslint-disable-line
+  useEffect(() => { M.current?.setSatellite(sat); if (!sat) M.current?.setTheme(dark ? 'dark' : 'light'); }, [sat]); // eslint-disable-line
 
   const dropPin = useCallback(async (p) => {
     if (nav) return;
@@ -1522,6 +1524,7 @@ function App() {
           <div className="kw-fabs-left">
             {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className="kw-sign big">{shownLimit}</div>}
             {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + 5 : 120) ? 'over' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
+            {!nav && <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
           {(sheet === 'home' || sheet === 'nav') && (
@@ -1768,7 +1771,7 @@ function App() {
                 </div>
               );
             })()}
-            {isAdmin && <div className="kw-setting"><span><Share2 size={19} /> ڕاپۆرتی هاوبەش</span><small>{cloud.on ? (cloud.error ? 'پەیوەندی نییە' : `چالاکە · ${liveReports.filter((r) => r.source === 'cloud').length}`) : 'ناچالاک'}</small></div>}
+            {isAdmin && <div className="kw-setting"><span><Share2 size={19} /> ڕاپۆرتی هاوبەش</span><small>{cloud.on ? (cloud.error ? 'پەیوەندی نییە' : (() => { const c = liveReports.filter((r) => r.source === 'cloud'); const perm = c.filter((r) => PERMANENT.includes(r.type)).length; return `${c.length} · ${c.length - perm} کاتی · ${perm} هەمیشەیی`; })()) : 'ناچالاک'}</small></div>}
             {isAdmin && (
               <button className="kw-setting" onClick={exportHazards}><span><Download size={19} /> دابەزاندنی تاسە و کامێراکان</span><small>{liveReports.filter((r) => PERMANENT.includes(r.type)).length}</small></button>
             )}
@@ -1792,7 +1795,7 @@ function App() {
 
       {sheet === 'voice' && <VoiceStudio onClose={() => setSheet('menu')} flash={flash} />}
 
-      <div className={`kw-attr ${attrVisible ? '' : 'hide'}`} dir="ltr">© OpenStreetMap</div>
+      <div className={`kw-attr ${attrVisible || sat ? '' : 'hide'}`} dir="ltr">© OpenStreetMap{sat ? ' · Imagery © Esri, Maxar' : ''}</div>
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
