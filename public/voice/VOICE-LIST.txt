@@ -12,12 +12,12 @@ in_800.mp3  ←  پاش ٨٠٠ مەتر
 in_1km.mp3  ←  پاش یەک کیلۆمەتر
 in_2km.mp3  ←  پاش دوو کیلۆمەتر
 then.mp3  ←  پاشان
-left.mp3  ←  بپێچەوە بۆ چەپ
-right.mp3  ←  بپێچەوە بۆ ڕاست
+left.mp3  ←  پێچ بکەرەوە بۆ چەپ
+right.mp3  ←  پێچ بکەرەوە بۆ ڕاست
 slight_left.mp3  ←  کەمێک بڕۆ بۆ چەپ
 slight_right.mp3  ←  کەمێک بڕۆ بۆ ڕاست
-sharp_left.mp3  ←  بە توندی بپێچەوە بۆ چەپ
-sharp_right.mp3  ←  بە توندی بپێچەوە بۆ ڕاست
+sharp_left.mp3  ←  بە توندی پێچ بکەرەوە بۆ چەپ
+sharp_right.mp3  ←  بە توندی پێچ بکەرەوە بۆ ڕاست
 straight.mp3  ←  ڕاستەوخۆ بڕۆ
 uturn.mp3  ←  بگەڕێوە دواوە
 keep_left.mp3  ←  لای چەپ بگرە

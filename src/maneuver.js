@@ -26,8 +26,8 @@ function turnPhrase(mod) {
   if (mod === 'uturn') return 'بگەڕێوە دواوە';
   if (!s || mod === 'straight') return 'ڕاستەوخۆ بڕۆ';
   if (mod.startsWith('slight')) return `کەمێک بەرەو ${s} بڕۆ`;
-  if (mod.startsWith('sharp')) return `بە توندی بپێچەوە بۆ ${s}`;
-  return `بپێچەوە بۆ ${s}`;
+  if (mod.startsWith('sharp')) return `بە توندی پێچ بکەرەوە بۆ ${s}`;
+  return `پێچ بکەرەوە بۆ ${s}`;
 }
 
 export function instruction(step) {
@@ -50,7 +50,7 @@ export function instruction(step) {
       if (mod === 'left' || mod === 'right' || mod.startsWith('sharp')) return `${turnPhrase(mod)}${onto}`;
       return `${BASE[mod] ? `لای ${BASE[mod]} بگرە و ` : ''}لە ڕێگا سەرەکییەکە دەربچۆ${onto}`;
     case 'fork': return `لە دووڕیانەکە لای ${BASE[mod] || 'ڕاست'} بگرە${onto}`;
-    case 'end of road': return `لە کۆتایی ڕێگاکە بپێچەوە بۆ ${BASE[mod] || 'ڕاست'}${onto}`;
+    case 'end of road': return `لە کۆتایی ڕێگاکە پێچ بکەرەوە بۆ ${BASE[mod] || 'ڕاست'}${onto}`;
     case 'continue':
     case 'new name':
       if (mod === 'uturn') return 'بگەڕێوە دواوە';
