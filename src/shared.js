@@ -97,3 +97,29 @@ export async function setCameraLimit(r, limit) {
   const key = hazardKey(r);
   await fs.setDoc(fs.doc(db, 'edits', key.replace(/[/.]/g, '_')), { key, limit: limit || 0, at: fs.serverTimestamp() });
 }
+
+// ---- user counter: one anonymous random id per phone, "seen" at most once a day (no name, no location) ----
+export async function pingDevice(kind, version) {
+  if (!api) return;
+  try {
+    let id = localStorage.getItem('kw-dev-id'), first = +localStorage.getItem('kw-dev-first') || 0;
+    if (!id) { id = (crypto.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/-/g, '').slice(0, 24); localStorage.setItem('kw-dev-id', id); }
+    if (!first) { first = Date.now(); localStorage.setItem('kw-dev-first', String(first)); }
+    const today = new Date().toDateString();
+    if (localStorage.getItem('kw-dev-day') === today) return;
+    const { db, fs } = api;
+    await fs.setDoc(fs.doc(db, 'devices', id), { first, last: Date.now(), kind, v: String(version) });
+    localStorage.setItem('kw-dev-day', today);
+  } catch { /* offline or not allowed yet: try again next start */ }
+}
+export async function userStats() {
+  const { db, fs } = api;
+  const col = fs.collection(db, 'devices');
+  const n = async (...w) => (await fs.getCountFromServer(w.length ? fs.query(col, ...w) : col)).data().count;
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const [all, today, week, month, android, iphone, web, newWeek] = await Promise.all([
+    n(), n(fs.where('last', '>=', day.getTime())), n(fs.where('last', '>=', Date.now() - 7 * 864e5)), n(fs.where('last', '>=', Date.now() - 30 * 864e5)),
+    n(fs.where('kind', '==', 'android')), n(fs.where('kind', '==', 'iphone')), n(fs.where('kind', '==', 'web')), n(fs.where('first', '>=', Date.now() - 7 * 864e5)),
+  ]);
+  return { all, today, week, month, android, iphone, web, newWeek };
+}

@@ -11,7 +11,7 @@ import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDur
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
 import { VEHICLES, vehicleSvg } from './vehicles.js';
-import { initShared, watchReports, addReport, voteReport, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit } from './shared.js';
+import { initShared, watchReports, addReport, voteReport, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip } from './voice.js';
 
 const DEV_NAME = 'بەرزان جمال';
@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '32'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '33'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -474,6 +474,7 @@ function App() {
   const [voiceOn, setVoiceOn] = useStored('kw-voice', true);
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
+  const [stats, setStats] = useState(null); // admin: user numbers
   const [vehicle, setVehicle] = useStored('kw-vehicle', 'sedan');
   useEffect(() => { if (!VEHICLES[vehicle]) setVehicle('sedan'); }, [vehicle]); // e.g. the removed pickup
 
@@ -553,6 +554,9 @@ function App() {
     initShared().then(async (ok) => {
       if (!ok) return;
       setCloud((c) => ({ ...c, on: true }));
+      // count this phone once a day (anonymous)
+      const kind = NATIVE ? 'android' : (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) ? 'iphone' : 'web';
+      setTimeout(() => pingDevice(kind, APP_VERSION), 4000);
       stops.push(watchReports((items) => setCloud({ on: true, items }), () => setCloud((c) => ({ ...c, error: true }))));
       stops.push(watchRemoved(setRemoved));
       stops.push(watchEdits(setEdits));
@@ -1702,6 +1706,23 @@ function App() {
             <button className="kw-setting" onClick={() => setVoiceOn(!voiceOn)}><span>{voiceOn ? <Volume2 size={19} /> : <VolumeX size={19} />} ڕێنمایی دەنگی</span><i className={`kw-switch ${voiceOn ? 'on' : ''}`} /></button>
             <button className="kw-setting" onClick={() => { setSavingFor('home'); setSheet('search'); }}><span><House size={19} /> گۆڕینی ماڵ</span><small>{places.home?.name || 'دیارینەکراوە'}</small></button>
             <button className="kw-setting" onClick={() => { setSavingFor('work'); setSheet('search'); }}><span><Briefcase size={19} /> گۆڕینی کار</span><small>{places.work?.name || 'دیارینەکراوە'}</small></button>
+            {isAdmin && (
+              <button className="kw-setting kw-stats-row" onClick={() => { setStats('loading'); userStats().then(setStats).catch((e) => { setStats(null); flash(/permission/i.test(String(e)) ? 'Rulesـی Firebase نوێ بکەرەوە (devices)' : 'نەتوانرا ژمارەکان بهێنرێن', 'err'); }); }}>
+                <span>📊 بەکارهێنەران</span>
+                {stats && stats !== 'loading' ? (
+                  <div className="kw-stats">
+                    <div><b>{stats.all}</b><small>کۆی گشتی</small></div>
+                    <div><b>{stats.today}</b><small>ئەمڕۆ</small></div>
+                    <div><b>{stats.week}</b><small>٧ ڕۆژ</small></div>
+                    <div><b>{stats.month}</b><small>٣٠ ڕۆژ</small></div>
+                    <div><b>{stats.android}</b><small>🤖 ئەندرۆید</small></div>
+                    <div><b>{stats.iphone}</b><small> iPhone</small></div>
+                    <div><b>{stats.web}</b><small>🌐 وێب</small></div>
+                    <div><b>{stats.newWeek}</b><small>نوێ (٧ ڕۆژ)</small></div>
+                  </div>
+                ) : <small>{stats === 'loading' ? '…' : 'دابگرە بۆ بینین'}</small>}
+              </button>
+            )}
             {isAdmin && <div className="kw-setting"><span><Share2 size={19} /> ڕاپۆرتی هاوبەش</span><small>{cloud.on ? (cloud.error ? 'پەیوەندی نییە' : `چالاکە · ${liveReports.filter((r) => r.source === 'cloud').length}`) : 'ناچالاک'}</small></div>}
             {isAdmin && (
               <button className="kw-setting" onClick={exportHazards}><span><Download size={19} /> دابەزاندنی تاسە و کامێراکان</span><small>{liveReports.filter((r) => PERMANENT.includes(r.type)).length}</small></button>
