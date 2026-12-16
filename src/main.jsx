@@ -30,7 +30,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '21'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '22'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -696,8 +696,8 @@ function App() {
         }
         if (!loc) return;
         setGpsState('ok');
+        lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
         if (loc.accuracy > 80 && lastFix.current) return;
-        lastFixAt.current = Date.now(); gpsLostSaid.current = false;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
       }).then((id) => { if (watchId.current === 'native') watchId.current = id; }).catch(() => { watchId.current = null; });
       return;
@@ -706,8 +706,8 @@ function App() {
       (p) => {
         setGpsState('ok');
         // a very rough fix (tunnel, between tall buildings) would throw the car off the route: wait for a better one
+        lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
         if (p.coords.accuracy > 80 && lastFix.current) return;
-        lastFixAt.current = Date.now(); gpsLostSaid.current = false;
         if (!demoRef.current) handleFix([p.coords.latitude, p.coords.longitude], p.coords.heading, p.coords.speed);
       },
       (e) => { setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) { navigator.geolocation.clearWatch(watchId.current); watchId.current = null; } flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err'); },
@@ -883,7 +883,8 @@ function App() {
   useEffect(() => {
     if (!nav || demo) return;
     const id = setInterval(() => {
-      if (lastFixAt.current && Date.now() - lastFixAt.current > 15000 && !gpsLostSaid.current) {
+      const driving = Date.now() - lastMoveAt.current < 30000; // was moving in the last 30 s
+      if (driving && lastFixAt.current && Date.now() - lastFixAt.current > 20000 && !gpsLostSaid.current) {
         gpsLostSaid.current = true;
         flash('پەیوەندی GPS پچڕا — چاوەڕێ بکە…', 'warn');
         speak(['gps_lost'], voiceOn);
