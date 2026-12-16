@@ -43,5 +43,5 @@ alert_hazard.mp3  ←  ئاگاداربە، مەترسی لەسەر ڕێگا
 alert_traffic.mp3  ←  قەرەباڵغی لە پێشەوەیە
 alert_closure.mp3  ←  ڕێگا داخراوە لە پێشەوە
 alert_camera.mp3  ←  کامێرای خێرایی لە پێشەوەیە
-alert_bump.mp3  ←  ئاگاداربە، تاس لە پێشەوەیە
+alert_bump.mp3  ←  ئاگاداربە، تاسە لە پێشەوەیە
 speeding.mp3  ←  خێراییت زۆرە، هێواش بەرەوە

@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '23'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '25'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -61,7 +61,7 @@ const REPORTS = [
   { id: 'closure', label: 'داخراو', color: '#64748b', Icon: Ban, glyph: '⛔', subs: ['ڕێگا داخراوە', 'کاری ڕێگا'] },
   { id: 'checkpoint', label: 'خاڵی پشکنین', color: '#0f766e', Icon: Ban, glyph: CHECK_SVG, subs: ['خاڵی پشکنین', 'سەیطەرە'] },
   { id: 'camera', label: 'کامێرای خێرایی', color: '#8b5cf6', Icon: Camera, glyph: CAM_SVG, subs: ['کامێرای خێرایی', 'کامێرای ترافیک لایت', 'کامێرای مۆبایل'] },
-  { id: 'bump', label: 'تاس', color: '#eab308', Icon: Waves, glyph: BUMP_SVG, subs: ['تاسی ئاسایی', 'تاسی بەرز', 'چەند تاسێک'] },
+  { id: 'bump', label: 'تاسە', color: '#eab308', Icon: Waves, glyph: BUMP_SVG, subs: ['تاسەی ئاسایی', 'تاسەی بەرز', 'چەند تاسەیەک'] },
 ];
 const reportById = Object.fromEntries(REPORTS.map((r) => [r.id, r]));
 const TURN_ICONS = { left: CornerUpLeft, right: CornerUpRight, 'slight-left': ArrowUpLeft, 'slight-right': ArrowUpRight, uturn: Undo2, roundabout: RotateCw, arrive: Flag, straight: ArrowUp };
@@ -155,7 +155,7 @@ async function fetchOsmHazards([s, w, n, e]) {
         const tags = el.tags || {};
         const camera = tags.highway === 'speed_camera';
         const limit = parseInt(tags.maxspeed, 10);
-        return { id: `o${el.type[0]}${el.id}`, type: camera ? 'camera' : 'bump', sub: camera ? 'کامێرای خێرایی' : 'تاس', ...(camera && limit > 0 ? { limit } : {}), pos: [lat, lon], t: 0, source: 'osm' };
+        return { id: `o${el.type[0]}${el.id}`, type: camera ? 'camera' : 'bump', sub: camera ? 'کامێرای خێرایی' : 'تاسە', ...(camera && limit > 0 ? { limit } : {}), pos: [lat, lon], t: 0, source: 'osm' };
       }).filter(Boolean);
     }
   }
@@ -456,6 +456,11 @@ function App() {
         if (f) { const x = { ...out[i] }; if (f.l) x.limit = f.l; else delete x.limit; out[i] = x; }
       }
     }
+    // older saved or shared items still use the old word "تاس": show "تاسە"
+    for (let i = 0; i < out.length; i++) {
+      const x = out[i];
+      if (x.type === 'bump' && x.sub && /تاس(?!ە)/.test(x.sub)) out[i] = { ...x, sub: x.sub.replace(/تاسێک/g, 'تاسەیەک').replace(/تاسی/g, 'تاسەی').replace(/تاس(?!ە)/g, 'تاسە') };
+    }
     return out;
   }, [myReports, shipped, hidden, osmHaz, osmOn, cloud, removed, edits]);
 
@@ -693,9 +698,10 @@ function App() {
     setGpsState('asking');
     if (BgGeo) { // Android app: GPS that keeps working in the background / with the phone locked
       watchId.current = 'native';
-      BgGeo.addWatcher({
+      let started;
+      try { started = BgGeo.addWatcher({
         backgroundTitle: 'Kurd Nakhsha لە کاردایە',
-        backgroundMessage: 'ئاگاداری کامێرا و تاس و ڕێنمایی چالاکە',
+        backgroundMessage: 'ئاگاداری کامێرا و تاسە و ڕێنمایی چالاکە',
         requestPermissions: true, stale: false, distanceFilter: 0,
       }, (loc, err) => {
         if (err) {
@@ -708,7 +714,8 @@ function App() {
         lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
         if (loc.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
-      }).then((id) => { if (watchId.current === 'native') watchId.current = id; }).catch((e) => { nativeDiag.err = String(e?.message || e || 'error').slice(0, 60); watchId.current = null; startGpsWeb(); });
+      }); } catch (e) { started = Promise.reject(e); }
+      Promise.resolve(started).then((id) => { if (watchId.current === 'native') watchId.current = id || 'native'; }).catch((e) => { nativeDiag.err = String(e?.message || e || 'error').slice(0, 60); watchId.current = null; startGpsWeb(); });
       return;
     }
     startGpsWeb();
@@ -734,7 +741,7 @@ function App() {
     if (!BgGeo) return;
     const t = setInterval(() => {
       const idle = document.visibilityState === 'hidden' && !navNow.current && Date.now() - lastMoveAt.current > 15 * 60000;
-      if (idle && watchId.current && watchId.current !== 'native') { BgGeo.removeWatcher({ id: watchId.current }).catch(() => {}); watchId.current = null; setGpsState('idle'); }
+      if (idle && watchId.current && watchId.current !== 'native') { try { Promise.resolve(BgGeo.removeWatcher({ id: watchId.current })).catch(() => {}); } catch { /* ignore */ } watchId.current = null; setGpsState('idle'); }
     }, 60000);
     const back = () => { if (document.visibilityState === 'visible' && watchId.current == null) { lastMoveAt.current = Date.now(); startGps(false); } };
     document.addEventListener('visibilitychange', back);
@@ -1103,11 +1110,11 @@ function App() {
 
   const exportHazards = () => {
     const items = liveReports.filter((r) => PERMANENT.includes(r.type) && r.source !== 'osm').map(({ type, sub, limit, pos: p }) => ({ type, sub, ...(limit ? { limit } : {}), pos: [+p[0].toFixed(6), +p[1].toFixed(6)] }));
-    if (!items.length) { flash('هێشتا هیچ تاس یان کامێرایەک دانەنراوە', 'err'); return; }
+    if (!items.length) { flash('هێشتا هیچ تاسە یان کامێرایەک دانەنراوە', 'err'); return; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 1)], { type: 'application/json' }));
     a.download = 'hazards.json'; document.body.appendChild(a); a.click(); a.remove();
-    flash(`${items.length} تاس و کامێرا دابەزێنرا`);
+    flash(`${items.length} تاسە و کامێرا دابەزێنرا`);
   };
 
   const navInfo = useMemo(() => {
@@ -1173,8 +1180,10 @@ function App() {
     // (it keeps running, so camera/bump alerts still sound) instead of closing it
     const AppP = nativePlugin('App');
     if (AppP) {
-      const h = AppP.addListener('backButton', () => { if (backRef.current() === 'exit') AppP.minimizeApp(); });
-      return () => { Promise.resolve(h).then((x) => x?.remove?.()); };
+      let h = null;
+      try { h = AppP.addListener('backButton', () => { if (backRef.current() === 'exit') { try { AppP.minimizeApp(); } catch { /* ignore */ } } });
+      } catch { h = null; }
+      if (h) return () => { Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {}); };
     }
     let armed = 0;
     try { history.pushState({ kn: 1 }, ''); } catch { /* ignore */ }
@@ -1494,7 +1503,7 @@ function App() {
             <button className="kw-setting" onClick={() => { setSavingFor('work'); setSheet('search'); }}><span><Briefcase size={19} /> گۆڕینی کار</span><small>{places.work?.name || 'دیارینەکراوە'}</small></button>
             {isAdmin && <div className="kw-setting"><span><Share2 size={19} /> ڕاپۆرتی هاوبەش</span><small>{cloud.on ? (cloud.error ? 'پەیوەندی نییە' : `چالاکە · ${liveReports.filter((r) => r.source === 'cloud').length}`) : 'ناچالاک'}</small></div>}
             {isAdmin && (
-              <button className="kw-setting" onClick={exportHazards}><span><Download size={19} /> دابەزاندنی تاس و کامێراکان</span><small>{liveReports.filter((r) => PERMANENT.includes(r.type)).length}</small></button>
+              <button className="kw-setting" onClick={exportHazards}><span><Download size={19} /> دابەزاندنی تاسە و کامێراکان</span><small>{liveReports.filter((r) => PERMANENT.includes(r.type)).length}</small></button>
             )}
             {!standalone && !NATIVE && <button className="kw-setting" onClick={installApp}><span><Download size={19} /> دامەزراندنی ئەپ لەسەر مۆبایل</span><small>بێ وێبگەڕ</small></button>}
             <button className="kw-setting" onClick={() => { setRecents([]); flash('مێژوو سڕایەوە'); }}><span><Trash2 size={19} /> سڕینەوەی مێژوو</span></button>
@@ -1578,4 +1587,19 @@ function Blocked() {
     </div>
   );
 }
-createRoot(document.getElementById('root')).render(HOST_OK ? <App /> : <Blocked />);
+class Guard extends React.Component {
+  constructor(p) { super(p); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div dir="rtl" style={{ padding: 24, fontFamily: 'sans-serif', textAlign: 'center', marginTop: 80 }}>
+        <h2>کێشەیەک ڕوویدا</h2>
+        <p>تکایە وێنەی ئەم شاشەیە بنێرە بۆ گەشەپێدەر، دواتر دووبارە بیکەرەوە.</p>
+        <pre dir="ltr" style={{ whiteSpace: 'pre-wrap', fontSize: 12, background: '#eee', padding: 10, borderRadius: 8, textAlign: 'left' }}>{String(this.state.err?.stack || this.state.err).slice(0, 600)}</pre>
+        <button onClick={() => location.reload()} style={{ padding: '12px 24px', fontSize: 16, borderRadius: 12, border: 0, background: '#1a8cff', color: '#fff' }}>دووبارە کردنەوە</button>
+      </div>
+    );
+  }
+}
+createRoot(document.getElementById('root')).render(HOST_OK ? <Guard><App /></Guard> : <Blocked />);
