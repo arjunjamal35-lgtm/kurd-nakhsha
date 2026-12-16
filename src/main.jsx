@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '34'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '36'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -51,6 +51,8 @@ const CAM_SVG = '<svg viewBox="0 0 32 32" width="26" height="26"><g fill="none" 
 const crashSvg = (a, b, size = 30) => `<svg viewBox="0 0 32 32" width="${size}" height="${size}"><g transform="translate(16.9 2.5) scale(-.9 .9) rotate(-9 9 19)"><path d="M1.5 21.5v-3.6c0-.9.6-1.6 1.4-1.8l1.9-.5 2.3-3.6c.3-.5.9-.8 1.5-.8h4.3c.6 0 1.1.3 1.4.8l2.2 3.6v5.9z" fill="${a}"/><path d="M7.6 15.4l1.6-2.5h3.2l1.5 2.5z" fill="${b}"/><circle cx="5.6" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="13" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="2.8" cy="18.2" r="1" fill="#ffd43b"/></g><g transform="translate(15.1 2.5) scale(.9) rotate(-13 9 19)"><path d="M1.5 21.5v-3.6c0-.9.6-1.6 1.4-1.8l1.9-.5 2.3-3.6c.3-.5.9-.8 1.5-.8h4.3c.6 0 1.1.3 1.4.8l2.2 3.6v5.9z" fill="${a}"/><path d="M7.6 15.4l1.6-2.5h3.2l1.5 2.5z" fill="${b}"/><circle cx="5.6" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="13" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="2.8" cy="18.2" r="1" fill="#ffd43b"/></g><path d="M16 3.5l1.2 3.3 3.1-1.6-1.3 3.3 3.4.7-3.2 1.4 1.6 3-3.2-1.4-1.6 3.1-1-3.3-3.4.9 2-2.8-3-1.6 3.4-.4-1-3.3 2.9 1.9z" fill="#ffd43b" stroke="${a === '#fff' ? '#fff' : '#b91c1c'}" stroke-width=".8" stroke-linejoin="round"/></svg>`;
 const CRASH_SVG = crashSvg('#fff', '#ef4444', 30);
 const BUMP_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M2 17h4c2 0 3-7 6-7s4 7 6 7h4" fill="none" stroke="#3d2c00" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+// traffic: three cars queued, white on red (original drawing)
+const TRAFFIC_SVG = '<svg viewBox="0 0 40 40" width="30" height="30"><g fill="#fff"><rect x="4" y="21" width="15" height="9" rx="3"/><rect x="6.5" y="17" width="10" height="6" rx="2.2"/><circle cx="8" cy="31" r="2.2" fill="#7f1d1d"/><circle cx="15" cy="31" r="2.2" fill="#7f1d1d"/><rect x="21" y="21" width="15" height="9" rx="3"/><rect x="23.5" y="17" width="10" height="6" rx="2.2"/><circle cx="25" cy="31" r="2.2" fill="#7f1d1d"/><circle cx="32" cy="31" r="2.2" fill="#7f1d1d"/><rect x="12.5" y="7" width="15" height="8" rx="3" opacity=".75"/><rect x="15" y="4" width="10" height="5" rx="2" opacity=".75"/></g></svg>';
 // checkpoint: a striped barrier arm on its post (original drawing)
 const CHECK_SVG = '<svg viewBox="0 0 32 32" width="26" height="26"><rect x="4" y="9" width="5" height="19" rx="1.4" fill="#fff"/><rect x="2.5" y="26" width="8" height="3" rx="1" fill="#fff"/><g transform="rotate(-8 7 12)"><rect x="7" y="9.6" width="23" height="5.2" rx="2.6" fill="#fff"/><path d="M11 9.6h3.6l-2.6 5.2H8.4zM18.2 9.6h3.6l-2.6 5.2h-3.6zM25.4 9.6H29l-2.6 5.2h-3.6z" fill="#dc2626"/></g><circle cx="6.5" cy="12" r="2" fill="#dc2626"/></svg>';
 const REPORTS = [
@@ -376,7 +378,7 @@ function sliceLine(coords, cum, a, b) {
 }
 const sameP = (p, q) => Math.abs(p[0] - q[0]) < 1e-7 && Math.abs(p[1] - q[1]) < 1e-7;
 async function roadAround(p, half) {
-  const d = await overpass(`[out:json][timeout:15];way(around:40,${p[0].toFixed(5)},${p[1].toFixed(5)})["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$"];out geom;`);
+  const d = await overpass(`[out:json][timeout:20];way(around:${half + 100},${p[0].toFixed(5)},${p[1].toFixed(5)})["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)(_link)?$"];out geom;`);
   const ways = (d.elements || []).filter((w) => w.geometry?.length > 1).map((w) => w.geometry.map((g) => [g.lat, g.lon]));
   if (!ways.length) return [];
   let best = null;
@@ -385,7 +387,7 @@ async function roadAround(p, half) {
   let line = best.c.slice();
   const used = new Set([best.c]);
   const extend = (atEnd) => {
-    for (let n = 0; n < 4; n++) {
+    for (let n = 0; n < 25; n++) {
       const end = atEnd ? line[line.length - 1] : line[0];
       const before = atEnd ? line[line.length - 2] : line[1];
       const h0 = bearing(before, end);
@@ -475,6 +477,7 @@ function App() {
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
+  const [showAdded, setShowAdded] = useState(false); // admin: list of cameras/bumps/checkpoints people added
   const [vehicle, setVehicle] = useStored('kw-vehicle', 'sedan');
   useEffect(() => { if (!VEHICLES[vehicle]) setVehicle('sedan'); }, [vehicle]); // e.g. the removed pickup
 
@@ -735,9 +738,9 @@ function App() {
       const route = nav?.route;
       if (route) { // on my route: use the route itself
         const sn = snapToLine(r.pos, route.coords, route.cum);
-        if (sn.dist < 25) { trafficLines.current.set(r.id, sliceLine(route.coords, route.cum, sn.along - 100, sn.along + 100)); setTrafficTick((t) => t + 1); return; }
+        if (sn.dist < 25) { trafficLines.current.set(r.id, sliceLine(route.coords, route.cum, sn.along - 500, sn.along + 500)); setTrafficTick((t) => t + 1); return; }
       }
-      roadAround(r.pos, 100).then((c) => { if (trafficLines.current.has(r.id)) { trafficLines.current.set(r.id, c); setTrafficTick((t) => t + 1); } }).catch(() => trafficLines.current.delete(r.id));
+      roadAround(r.pos, 500).then((c) => { if (trafficLines.current.has(r.id)) { trafficLines.current.set(r.id, c); setTrafficTick((t) => t + 1); } }).catch(() => trafficLines.current.delete(r.id));
     });
     M.current?.setTraffic([...trafficLines.current.values()]);
   }, [visibleReports, trafficTick]); // eslint-disable-line
@@ -748,9 +751,11 @@ function App() {
       const t = reportById[r.type];
       const mins = Math.round((Date.now() - r.t) / 60000);
       return {
-        html: r.type === 'camera'
+        html: r.type === 'traffic'
+          ? `<div class="kw-traf"><span class="kw-traf-ring"></span>${TRAFFIC_SVG}</div>`
+          : r.type === 'camera'
           ? `<div class="kw-cam2"><div class="kw-cam2-pin"></div>${CAM_SVG}${r.limit ? `<span class="kw-cam2-lim">${r.limit}</span>` : ''}</div>`
-          : `<div class="kw-report ${r.type === 'bump' ? 'kw-bump' : ''}" style="--c:${t?.color || '#f59e0b'}">${r.type === 'crash' ? crashSvg('#ef4444', '#fff', 24) : t?.glyph || '⚠️'}</div>`,
+          : `<div class="kw-report ${r.type === 'bump' ? 'kw-bump' : ''} ${r.type === 'checkpoint' ? 'kw-fill' : ''}" style="--c:${t?.color || '#f59e0b'}">${r.type === 'crash' ? crashSvg('#ef4444', '#fff', 32) : t?.glyph || '⚠️'}</div>`,
         popup: `<div class="kw-pop"><b>${t?.label || ''}${r.limit ? ` · ${r.limit} km/h` : ''}</b>${r.sub ? `<span>${r.sub}</span>` : ''}<small>${r.source === 'cloud' ? `${mins < 1 ? 'ئێستا' : mins < 120 ? `${mins} خولەک لەمەوبەر` : 'هاوبەش'} · 👍 ${r.up} · 👎 ${r.down}` : r.source === 'osm' ? 'لە OpenStreetMap' : r.shipped ? 'هەمیشەیی' : PERMANENT.includes(r.type) ? 'دانراوە لەلایەن تۆوە' : mins < 1 ? 'ئێستا' : `${mins} خولەک لەمەوبەر`}${r.up ? ` · 👍 ${r.up}` : ''}</small><div class="kw-pop-actions">${isAdmin ? `${r.type === 'camera' ? `<button class="kw-pop-edit" data-act="limit" data-id="${r.id}" data-type="camera">✏️ گۆڕینی سنووری خێرایی</button>` : ''}<button class="kw-pop-del" data-act="del" data-id="${r.id}" data-type="${r.type}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}<button data-act="up" data-id="${r.id}" data-type="${r.type}">هێشتا هەیە</button><button data-act="gone" data-id="${r.id}" data-type="${r.type}">${PERMANENT.includes(r.type) ? 'لای من بیشارەوە' : 'نەماوە'}</button></div></div>`,
       };
     });
@@ -1723,6 +1728,29 @@ function App() {
                 ) : <small>{stats === 'loading' ? '…' : 'دابگرە بۆ بینین'}</small>}
               </button>
             )}
+            {isAdmin && (() => {
+              const added = (cloud.items || []).filter((r) => PERMANENT.includes(r.type) && !removed.has?.(hazardKey(r))).sort((a, b) => b.t - a.t);
+              return (
+                <div className="kw-setting kw-added">
+                  <button className="kw-added-head" onClick={() => setShowAdded((v) => !v)}>
+                    <span>📍 دانراوەکانی بەکارهێنەران</span><small>{added.length} {showAdded ? '▲' : '▼'}</small>
+                  </button>
+                  {showAdded && (added.length ? (
+                    <div className="kw-added-list">
+                      {added.map((r) => {
+                        const t = reportById[r.type]; const days = Math.floor((Date.now() - r.t) / 864e5);
+                        return (
+                          <button key={r.id} onClick={() => { closeMenu(); setFollow(false); setTimeout(() => M.current?.openReport(r.id, r.pos), 250); }}>
+                            <span className="kw-added-ic" style={{ background: t?.color }}>{r.type === 'camera' ? '📷' : r.type === 'bump' ? '〰️' : '🚧'}</span>
+                            <span className="kw-added-txt"><b>{t?.label}{r.limit ? ` · ${r.limit}` : ''}</b><small>{r.sub || ''}{r.sub ? ' · ' : ''}{days < 1 ? 'ئەمڕۆ' : `${days} ڕۆژ لەمەوبەر`} · 👍{r.up} 👎{r.down}{pos ? ` · ${fmtDist(haversine(pos, r.pos))}` : ''}</small></span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : <small className="kw-added-empty">هێشتا هیچ کامێرا، تاسە یان خاڵی پشکنینێک دانەنراوە</small>)}
+                </div>
+              );
+            })()}
             {isAdmin && <div className="kw-setting"><span><Share2 size={19} /> ڕاپۆرتی هاوبەش</span><small>{cloud.on ? (cloud.error ? 'پەیوەندی نییە' : `چالاکە · ${liveReports.filter((r) => r.source === 'cloud').length}`) : 'ناچالاک'}</small></div>}
             {isAdmin && (
               <button className="kw-setting" onClick={exportHazards}><span><Download size={19} /> دابەزاندنی تاسە و کامێراکان</span><small>{liveReports.filter((r) => PERMANENT.includes(r.type)).length}</small></button>

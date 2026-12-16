@@ -184,8 +184,10 @@ export function createMap(container, center, handlers) {
     setTraffic(lines) {
       whenReady(() => {
         if (!map.getLayer('traffic-line')) {
-          map.addLayer({ id: 'traffic-casing', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#7f1d1d', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 5, 17, 13], 'line-opacity': 0.9 } });
-          map.addLayer({ id: 'traffic-line', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ef4444', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 3, 17, 9] } });
+          map.addLayer({ id: 'traffic-glow', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ff1f1f', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 10, 14, 18, 18, 34], 'line-blur': ['interpolate', ['linear'], ['zoom'], 10, 6, 18, 14], 'line-opacity': 0.45 } });
+          map.addLayer({ id: 'traffic-casing', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#7f1d1d', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 14, 9, 18, 18] } });
+          map.addLayer({ id: 'traffic-line', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#ef2b2b', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 14, 6, 18, 13] } });
+          map.addLayer({ id: 'traffic-dash', type: 'line', source: 'traffic', layout: { 'line-join': 'round', 'line-cap': 'butt' }, paint: { 'line-color': '#ffd1d1', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1, 14, 2, 18, 4], 'line-dasharray': [1, 3] } });
         }
         map.getSource('traffic')?.setData({ type: 'FeatureCollection', features: lines.filter((c) => c.length > 1).map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c.map(ll) } })) });
       });
@@ -206,6 +208,11 @@ export function createMap(container, center, handlers) {
     },
     followFree(pos, zoom, bottom = 0) {
       map.easeTo({ center: ll(pos), zoom: Math.max(map.getZoom(), zoom || 15), pitch: 0, bearing: 0, padding: { top: 0, bottom: Math.round(bottom), left: 0, right: 0 }, duration: 800 });
+    },
+    // admin list: go to a report and open its card
+    openReport(id, pos) {
+      map.flyTo({ center: ll(pos), zoom: 17, pitch: 0, bearing: 0 });
+      map.once('moveend', () => { const m = reportMarkers.get(id); if (m && !m.getPopup()?.isOpen()) m.togglePopup(); });
     },
     flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
     resetView() { map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },

@@ -18,7 +18,6 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .kw { position: fixed; inset: 0; }
 .kw-map { position: absolute; inset: 0; background: #e8eef3; }
 .dark .kw-map { background: #1b2430; }
-.dark .dark 
 /* ---------- map markers ---------- */
 .kw-report { width: 36px; height: 36px; border-radius: 50%; background: #fff; border: 3px solid var(--c); display: grid; place-items: center; font-size: 17px; box-shadow: 0 3px 8px rgba(0,0,0,.3); position: relative; }
 .kw-report::after { content: ''; position: absolute; bottom: -8px; border: 5px solid transparent; border-top: 6px solid var(--c); }
@@ -407,3 +406,27 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-stats div { background: var(--bg2); border-radius: 12px; padding: 8px 4px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
 .kw-stats b { font-size: 19px; color: var(--blue); }
 .kw-stats small { font-size: 10.5px; color: var(--muted, #8a94a6); white-space: nowrap; }
+
+/* ---------- v35: traffic marker + admin list ---------- */
+.kw-traf { position: relative; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff5a5a, #c81e1e 70%); border: 3px solid #fff; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(200,30,30,.55); margin-bottom: 6px; }
+.kw-traf::after { content: ''; position: absolute; bottom: -11px; left: 50%; transform: translateX(-50%); border: 7px solid transparent; border-top: 8px solid #fff; }
+.kw-traf-ring { position: absolute; inset: -8px; border-radius: 50%; border: 3px solid rgba(239,43,43,.7); animation: kwTrafPulse 1.8s ease-out infinite; }
+@keyframes kwTrafPulse { from { transform: scale(.8); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+.kw-added { flex-direction: column; align-items: stretch; gap: 8px; }
+.kw-added-head { display: flex; justify-content: space-between; align-items: center; width: 100%; font: inherit; font-weight: 700; color: inherit; }
+.kw-added-list { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
+.kw-added-list button { display: flex; align-items: center; gap: 10px; background: var(--bg2); border-radius: 12px; padding: 8px 10px; text-align: right; color: inherit; }
+.kw-added-ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; }
+.kw-added-txt { display: flex; flex-direction: column; min-width: 0; }
+.kw-added-txt b { font-size: 14px; }
+.kw-added-txt small { font-size: 11.5px; color: var(--muted, #8a94a6); line-height: 1.5; }
+.kw-added-empty { color: var(--muted, #8a94a6); font-size: 12.5px; }
+
+/* ---------- v36: bigger map icons so they are easy to see ---------- */
+.kw-report { width: 48px; height: 48px; border-width: 3.5px; font-size: 25px; box-shadow: 0 4px 12px rgba(0,0,0,.35); margin-bottom: 4px; }
+.kw-report::after { bottom: -12px; border-width: 7px; border-top-width: 9px; }
+.kw-report > svg { width: 32px; height: 32px; }
+.kw-report.kw-fill { background: var(--c); border-color: #fff; }        /* checkpoint: white drawing on its own colour */
+.kw-report.kw-bump { width: 42px; height: 42px; border-radius: 10px; margin: 6px; }
+.kw-report.kw-bump > svg { width: 30px; height: 30px; }
+.kw-cam2 { transform: scale(1.25); transform-origin: 50% 100%; }
