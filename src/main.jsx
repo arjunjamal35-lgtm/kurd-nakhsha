@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '25'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '26'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -1103,6 +1103,7 @@ function App() {
     return () => window.removeEventListener('beforeinstallprompt', h);
   }, []); // eslint-disable-line
   const installApp = async () => {
+    if (/Android/i.test(navigator.userAgent)) { location.href = '/download.html'; return; } // Android: the real app (works with the screen locked)
     if (installEvt) { installEvt.prompt(); try { await installEvt.userChoice; } catch { /* dismissed */ } setInstallEvt(null); }
     else if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) flash('لە Safari دوگمەی ناردن ⬆️ دابگرە، پاشان «Add to Home Screen»', 'warn');
     else flash('لە مێنیوی Chrome (⋮) «Add to Home screen» یان «Install app» هەڵبژێرە', 'warn');

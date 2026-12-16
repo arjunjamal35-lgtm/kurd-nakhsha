@@ -4,3 +4,4 @@ dist
 android-app/node_modules
 android-app/android
 firestore-ready.rules
+public/*.apk
