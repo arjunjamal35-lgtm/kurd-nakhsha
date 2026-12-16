@@ -28,12 +28,21 @@ jobs:
       - run: npm install
       - run: npx cap add android
       - run: npx capacitor-assets generate --android --iconBackgroundColor '#000914' --iconBackgroundColorDark '#000914' --splashBackgroundColor '#000914' --splashBackgroundColorDark '#000914'
+      - name: Signing key
+        env:
+          KN_KEYSTORE: ${{ secrets.KN_KEYSTORE }}
+        run: |
+          if [ -z "$KN_KEYSTORE" ]; then echo "::error::KN_KEYSTORE secret is missing"; exit 1; fi
+          echo "$KN_KEYSTORE" | base64 -d > $RUNNER_TEMP/kn.jks
+          echo "KN_KEYSTORE_FILE=$RUNNER_TEMP/kn.jks" >> $GITHUB_ENV
       - run: node patch-android.mjs
       - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-      - run: mkdir -p ../out && cp android/app/build/outputs/apk/debug/app-debug.apk ../out/Kurd-Nakhsha-v1.apk
+      - run: cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+        env:
+          KN_KEY_PASS: ${{ secrets.KN_KEY_PASS }}
+      - run: mkdir -p ../out && cp android/app/build/outputs/apk/release/app-release.apk ../out/Kurd-Nakhsha.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
-          name: Kurd Nakhsha v1 (build ${{ github.run_number }})
-          files: out/Kurd-Nakhsha-v1.apk
+          name: Kurd Nakhsha (build ${{ github.run_number }})
+          files: out/Kurd-Nakhsha.apk

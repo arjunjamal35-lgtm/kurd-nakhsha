@@ -46,5 +46,18 @@ writeFileSync(f, x);
 const g = 'android/app/build.gradle';
 let b = readFileSync(g, 'utf8');
 b = b.replace(/versionName "[^"]*"/, 'versionName "1.1"').replace(/versionCode \d+/, 'versionCode 2');
+// sign with our own fixed key (GitHub secret), so every new APK installs as an update over the old one
+if (process.env.KN_KEYSTORE_FILE) {
+  b = b.replace(/android\s*\{/, `android {
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KN_KEYSTORE_FILE'))
+            storePassword System.getenv('KN_KEY_PASS')
+            keyAlias 'kn'
+            keyPassword System.getenv('KN_KEY_PASS')
+        }
+    }`);
+  b = b.replace(/(buildTypes\s*\{\s*release\s*\{)/, '$1\n            signingConfig signingConfigs.release');
+}
 writeFileSync(g, b);
 console.log('patched manifest + version');
