@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '33'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '34'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -1707,7 +1707,7 @@ function App() {
             <button className="kw-setting" onClick={() => { setSavingFor('home'); setSheet('search'); }}><span><House size={19} /> گۆڕینی ماڵ</span><small>{places.home?.name || 'دیارینەکراوە'}</small></button>
             <button className="kw-setting" onClick={() => { setSavingFor('work'); setSheet('search'); }}><span><Briefcase size={19} /> گۆڕینی کار</span><small>{places.work?.name || 'دیارینەکراوە'}</small></button>
             {isAdmin && (
-              <button className="kw-setting kw-stats-row" onClick={() => { setStats('loading'); userStats().then(setStats).catch((e) => { setStats(null); flash(/permission/i.test(String(e)) ? 'Rulesـی Firebase نوێ بکەرەوە (devices)' : 'نەتوانرا ژمارەکان بهێنرێن', 'err'); }); }}>
+              <button className="kw-setting kw-stats-row" onClick={() => { setStats('loading'); userStats().then(setStats).catch((e) => { setStats(null); flash(/permission/i.test(String(e?.code || e)) ? 'Rulesـی Firebase نوێ بکەرەوە (devices) یان دووبارە وەک بەڕێوەبەر بچۆ ژوورەوە' : `نەتوانرا ژمارەکان بهێنرێن: ${String(e?.code || e?.message || e).slice(0, 60)}`, 'err'); }); }}>
                 <span>📊 بەکارهێنەران</span>
                 {stats && stats !== 'loading' ? (
                   <div className="kw-stats">

@@ -113,6 +113,20 @@ export async function pingDevice(kind, version) {
   } catch { /* offline or not allowed yet: try again next start */ }
 }
 export async function userStats() {
+  try { return await userStatsCount(); } catch (e) {
+    if (/permission/i.test(String(e?.code || e))) throw e;
+    // the quick "count" query is not available here: read the list and count on the phone (fine for the admin)
+    const { db, fs } = api;
+    const snap = await fs.getDocs(fs.collection(db, 'devices'));
+    const d = snap.docs.map((x) => x.data());
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const since = (ms) => d.filter((x) => (x.last || 0) >= ms).length;
+    return { all: d.length, today: since(day.getTime()), week: since(Date.now() - 7 * 864e5), month: since(Date.now() - 30 * 864e5),
+      android: d.filter((x) => x.kind === 'android').length, iphone: d.filter((x) => x.kind === 'iphone').length, web: d.filter((x) => x.kind === 'web').length,
+      newWeek: d.filter((x) => (x.first || 0) >= Date.now() - 7 * 864e5).length };
+  }
+}
+async function userStatsCount() {
   const { db, fs } = api;
   const col = fs.collection(db, 'devices');
   const n = async (...w) => (await fs.getCountFromServer(w.length ? fs.query(col, ...w) : col)).data().count;
