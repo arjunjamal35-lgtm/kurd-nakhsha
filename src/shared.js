@@ -1,0 +1,99 @@
+// Shared live reports between all users (Firebase Firestore).
+// Turned on by putting the Firebase web config in public/firebase.json — no rebuild needed.
+let api = null;
+
+export async function initShared() {
+  if (api) return api;
+  try {
+    const r = await fetch('/firebase.json', { cache: 'no-cache' });
+    if (!r.ok) return null;
+    const cfg = await r.json();
+    if (!cfg.apiKey || !cfg.projectId) return null;
+    const [{ initializeApp }, fs] = await Promise.all([import('firebase/app'), import('firebase/firestore')]);
+    const app = initializeApp(cfg);
+    api = { app, db: fs.getFirestore(app), fs, adminEmail: (cfg.adminEmail || '').toLowerCase() };
+    return api;
+  } catch { return null; }
+}
+
+export function watchReports(onData, onError) {
+  if (!api) return () => {};
+  const { db, fs } = api;
+  const q = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>', Date.now()), fs.limit(4000));
+  return fs.onSnapshot(q, (snap) => {
+    onData(snap.docs.map((d) => {
+      const x = d.data();
+      return { id: `f${d.id}`, fid: d.id, type: x.type, sub: x.sub || '', ...(x.limit ? { limit: x.limit } : {}), pos: [x.lat, x.lng], t: x.createdAt?.toMillis?.() || Date.now(), expiresAt: x.expiresAt, up: x.up || 0, down: x.down || 0, source: 'cloud' };
+    }));
+  }, (e) => onError?.(e));
+}
+
+export async function addReport({ type, sub, limit, pos, ttlMs }) {
+  const { db, fs } = api;
+  const doc = { type, sub: sub || '', lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), createdAt: fs.serverTimestamp(), expiresAt: Math.round(Date.now() + ttlMs), up: 0, down: 0 };
+  if (limit) doc.limit = limit;
+  await fs.addDoc(fs.collection(db, 'reports'), doc);
+}
+
+export async function voteReport(fid, kind, extendMs) {
+  const { db, fs } = api;
+  const patch = { [kind]: fs.increment(1) };
+  if (extendMs) patch.expiresAt = Math.round(Date.now() + extendMs);
+  await fs.updateDoc(fs.doc(db, 'reports', fid), patch);
+}
+
+/* ---------- admin: sign in with Google, delete wrong cameras/bumps for everyone ---------- */
+let authMod = null;
+async function auth() {
+  if (!authMod) {
+    const m = await import('firebase/auth');
+    authMod = { m, auth: m.getAuth(api.app) };
+  }
+  return authMod;
+}
+export const adminEmail = () => api?.adminEmail || '';
+
+export async function onAdmin(cb) {
+  if (!api) return () => {};
+  const { m, auth: a } = await auth();
+  return m.onAuthStateChanged(a, (u) => cb(u && u.email && u.email.toLowerCase() === api.adminEmail ? u.email : u ? `not:${u.email}` : null));
+}
+export async function adminSignIn() {
+  const { m, auth: a } = await auth();
+  const provider = new m.GoogleAuthProvider();
+  try { await m.signInWithPopup(a, provider); }
+  catch (e) {
+    if (/popup|operation-not-supported/.test(e.code || '')) await m.signInWithRedirect(a, provider);
+    else throw e;
+  }
+}
+export async function adminSignOut() { const { m, auth: a } = await auth(); await m.signOut(a); }
+
+export async function deleteReport(fid) {
+  const { db, fs } = api;
+  await fs.deleteDoc(fs.doc(db, 'reports', fid));
+}
+// cameras/bumps that are not in the database (OpenStreetMap / hazards.json) are removed by listing them in "removed"
+export const hazardKey = (r) => `${r.type}@${r.pos[0].toFixed(5)},${r.pos[1].toFixed(5)}`;
+export async function removeHazard(r) {
+  const { db, fs } = api;
+  const key = hazardKey(r);
+  await fs.setDoc(fs.doc(db, 'removed', key.replace(/[/.]/g, '_')), { key, type: r.type, lat: r.pos[0], lng: r.pos[1], at: fs.serverTimestamp() });
+}
+export function watchRemoved(cb) {
+  if (!api) return () => {};
+  const { db, fs } = api;
+  return fs.onSnapshot(fs.collection(db, 'removed'), (snap) => cb(new Set(snap.docs.map((d) => d.data().key))), () => {});
+}
+
+// admin corrections for cameras (e.g. wrong speed limit): edits/{key} = { key, limit }
+export function watchEdits(cb) {
+  if (!api) return () => {};
+  const { db, fs } = api;
+  return fs.onSnapshot(fs.collection(db, 'edits'), (snap) => { const m = new Map(); snap.docs.forEach((d) => { const x = d.data(); if (x.key) m.set(x.key, x.limit || 0); }); cb(m); }, () => {});
+}
+export async function setCameraLimit(r, limit) {
+  const { db, fs } = api;
+  const key = hazardKey(r);
+  await fs.setDoc(fs.doc(db, 'edits', key.replace(/[/.]/g, '_')), { key, limit: limit || 0, at: fs.serverTimestamp() });
+}

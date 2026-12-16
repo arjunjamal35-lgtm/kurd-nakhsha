@@ -1,0 +1,283 @@
+// Sorani voice guidance built from short recorded clips.
+// Order of preference for every phrase:
+//   1. a clip recorded inside the app on this phone (IndexedDB)
+//   2. an audio file shipped with the app: public/voice/<key>.mp3 (or .m4a / .webm / .ogg / .wav)
+//   3. the phone's text-to-speech reading the Sorani text (last resort)
+
+export const PHRASES = [
+  { group: 'دووری', items: [
+    ['in_50', 'پاش ٥٠ مەتر'], ['in_100', 'پاش ١٠٠ مەتر'], ['in_150', 'پاش ١٥٠ مەتر'], ['in_200', 'پاش ٢٠٠ مەتر'], ['in_300', 'پاش ٣٠٠ مەتر'],
+    ['in_400', 'پاش ٤٠٠ مەتر'], ['in_500', 'پاش ٥٠٠ مەتر'], ['in_800', 'پاش ٨٠٠ مەتر'], ['in_1km', 'پاش یەک کیلۆمەتر'],
+    ['in_2km', 'پاش دوو کیلۆمەتر'], ['then', 'پاشان'],
+  ] },
+  { group: 'پێچ', items: [
+    ['left', 'بپێچەوە بۆ چەپ'], ['right', 'بپێچەوە بۆ ڕاست'], ['slight_left', 'کەمێک بڕۆ بۆ چەپ'], ['slight_right', 'کەمێک بڕۆ بۆ ڕاست'],
+    ['sharp_left', 'بە توندی بپێچەوە بۆ چەپ'], ['sharp_right', 'بە توندی بپێچەوە بۆ ڕاست'], ['straight', 'ڕاستەوخۆ بڕۆ'],
+    ['uturn', 'بگەڕێوە دواوە'], ['keep_left', 'لای چەپ بگرە'], ['keep_right', 'لای ڕاست بگرە'],
+    ['merge', 'تێکەڵی ڕێگاکە ببە'], ['ramp_on', 'بچۆ سەر ڕێگای خێرا'], ['ramp_off', 'لە ڕێگا سەرەکییەکە دەربچۆ'],
+  ] },
+  { group: 'فلکە', items: [
+    ['roundabout', 'بچۆ ناو فلکەکە'], ['roundabout_1', 'لە فلکەکە دەرچەی یەکەم بگرە'], ['roundabout_2', 'لە فلکەکە دەرچەی دووەم بگرە'],
+    ['roundabout_3', 'لە فلکەکە دەرچەی سێیەم بگرە'], ['roundabout_4', 'لە فلکەکە دەرچەی چوارەم بگرە'], ['roundabout_5', 'لە فلکەکە دەرچەی پێنجەم بگرە'],
+  ] },
+  { group: 'گەشت', items: [
+    ['start', 'با بڕۆین'], ['depart', 'دەست بە ڕۆیشتن بکە'], ['arrive', 'گەیشتیتە شوێنی مەبەست'], ['arrive_soon', 'نزیک بوویتەوە لە شوێنی مەبەست'],
+    ['rerouting', 'ڕێگاکە نوێ دەکرێتەوە'], ['gps_lost', 'پەیوەندی GPS پچڕا'],
+  ] },
+  { group: 'ئاگادارکردنەوە', items: [
+    ['alert_police', 'ئاگاداربە، پۆلیس لە پێشەوەیە'], ['alert_crash', 'ئاگاداربە، ڕووداو لە پێشەوەیە'], ['alert_hazard', 'ئاگاداربە، مەترسی لەسەر ڕێگا'],
+    ['alert_traffic', 'قەرەباڵغی لە پێشەوەیە'], ['alert_closure', 'ڕێگا داخراوە لە پێشەوە'], ['alert_camera', 'کامێرای خێرایی لە پێشەوەیە'], ['alert_bump', 'ئاگاداربە، تاس لە پێشەوەیە'], ['alert_checkpoint', 'ئاگاداربە، خاڵی پشکنین لە پێشەوەیە'],
+    ['speeding', 'خێراییت زۆرە، هێواش بەرەوە'],
+  ] },
+];
+export const TEXT = Object.fromEntries(PHRASES.flatMap((g) => g.items));
+const EXTS = ['mp3', 'm4a', 'webm', 'ogg', 'wav'];
+
+/* ---------- which clips does a maneuver need ---------- */
+export function maneuverKeys(step) {
+  const m = step?.maneuver || {};
+  const mod = m.modifier || '';
+  const side = /left/.test(mod) ? 'left' : /right/.test(mod) ? 'right' : '';
+  const turn = { left: 'left', right: 'right', 'slight left': 'slight_left', 'slight right': 'slight_right', 'sharp left': 'sharp_left', 'sharp right': 'sharp_right', straight: 'straight', uturn: 'uturn' }[mod] || 'straight';
+  switch (m.type) {
+    case 'arrive': return ['arrive'];
+    case 'depart': return ['depart'];
+    case 'roundabout': case 'rotary': case 'roundabout turn': return [m.exit >= 1 && m.exit <= 5 ? `roundabout_${m.exit}` : 'roundabout'];
+    case 'fork': return [side === 'left' ? 'keep_left' : 'keep_right'];
+    case 'merge': return ['merge'];
+    // joining a highway: "keep right, go onto the highway"
+    case 'on ramp': return side ? [`keep_${side}`, 'ramp_on'] : ['ramp_on'];
+    // leaving the main road by a slip road / exit: a real turn is said as a turn, a gentle one as "keep right/left"
+    case 'off ramp': return (mod === 'left' || mod === 'right' || /sharp/.test(mod)) ? [turn] : side ? [`keep_${side}`] : ['ramp_off'];
+    // a continue/new-name step that survived cleaning has a real bend: say that bend, never "go straight"
+    case 'continue': case 'new name': return [mod === 'uturn' ? 'uturn' : turn];
+    default: return [turn];
+  }
+}
+
+export function distanceKey(m) {
+  const buckets = [[2000, 'in_2km'], [1000, 'in_1km'], [800, 'in_800'], [500, 'in_500'], [400, 'in_400'], [300, 'in_300'], [200, 'in_200'], [150, 'in_150'], [100, 'in_100'], [50, 'in_50']];
+  let best = buckets[buckets.length - 1];
+  for (const b of buckets) if (Math.abs(b[0] - m) < Math.abs(best[0] - m)) best = b;
+  return best[1];
+}
+
+/* ---------- tiny IndexedDB store for in-app recordings ---------- */
+const DB = 'kn-voice', STORE = 'clips';
+function db() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function tx(mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(STORE, mode); const s = t.objectStore(STORE);
+    const req = fn(s);
+    t.oncomplete = () => res(req?.result);
+    t.onerror = () => rej(t.error);
+  });
+}
+export const saveClip = (key, blob) => tx('readwrite', (s) => s.put(blob, key)).then(() => { local.set(key, URL.createObjectURL(blob)); });
+export const deleteClip = (key) => tx('readwrite', (s) => s.delete(key)).then(() => { local.delete(key); });
+export const getClipBlob = (key) => tx('readonly', (s) => s.get(key));
+
+/* ---------- loading ---------- */
+const local = new Map();   // key -> objectURL (recorded on this phone)
+const shipped = new Map(); // key -> /voice/file (part of the app)
+let loaded = null;
+
+export function loadVoice() {
+  if (loaded) return loaded;
+  loaded = (async () => {
+    try {
+      const d = await db();
+      await new Promise((res) => {
+        const t = d.transaction(STORE, 'readonly'); const s = t.objectStore(STORE);
+        const cur = s.openCursor();
+        cur.onsuccess = () => { const c = cur.result; if (!c) return res(); local.set(c.key, URL.createObjectURL(c.value)); c.continue(); };
+        cur.onerror = () => res();
+      });
+    } catch { /* private mode etc. */ }
+    try {
+      const r = await fetch('/voice/list.json', { cache: 'no-cache' });
+      if (r.ok) {
+        const files = await r.json();
+        for (const f of files) {
+          const m = /^(.+)\.([a-z0-9]+)$/i.exec(f);
+          if (m && EXTS.includes(m[2].toLowerCase()) && !shipped.has(m[1])) shipped.set(m[1], `/voice/${f}`);
+        }
+      }
+    } catch { /* no shipped clips */ }
+  })();
+  return loaded;
+}
+
+export function hasClip(key) { return local.has(key) || shipped.has(key); }
+export function clipSource(key) { return local.has(key) ? 'local' : shipped.has(key) ? 'file' : null; }
+export function voiceStats() {
+  const all = Object.keys(TEXT);
+  return { total: all.length, ready: all.filter((k) => clipSource(k)).length };
+}
+
+/* ---------- playback queue ---------- */
+let queueToken = 0;
+const audio = typeof Audio !== 'undefined' ? new Audio() : null;
+
+// resolves true when the clip played, false when the phone could not play it
+function playUrl(url, token) {
+  return new Promise((res) => {
+    if (!audio || token !== queueToken) return res(true);
+    let done = false;
+    let fin = (ok) => { if (!done) { done = true; res(ok); } };
+    audio.src = url;
+    // a clip can hang (phone call, Bluetooth switch, app in background): never wait more than 12 s
+    const guard = setTimeout(() => { try { audio.pause(); } catch { /* ignore */ } fin(true); }, 12000);
+    const fin0 = fin; fin = (ok) => { clearTimeout(guard); fin0(ok); };
+    audio.onended = () => fin(true);
+    audio.onerror = () => fin(false);
+    audio.play().catch((e) => fin(e?.name === 'NotAllowedError'));
+  });
+}
+
+function tts(text, token) {
+  return new Promise((res) => {
+    if (token !== queueToken || !('speechSynthesis' in window)) return res();
+    const u = new SpeechSynthesisUtterance(text);
+    const voices = speechSynthesis.getVoices();
+    const v = voices.find((x) => /^(ckb|ku)/i.test(x.lang)) || voices.find((x) => /^fa/i.test(x.lang)) || voices.find((x) => /^ar/i.test(x.lang));
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ar';
+    u.onend = res; u.onerror = res;
+    speechSynthesis.speak(u);
+    setTimeout(res, 8000);
+  });
+}
+
+let chain = Promise.resolve();
+let generation = 0;
+
+export function stopVoice() {
+  queueToken++; generation++;
+  chain = Promise.resolve();
+  try { audio?.pause(); } catch { /* ignore */ }
+  try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+}
+
+async function playKeys(keys, useTts) {
+  await loadVoice();
+  const token = queueToken;
+  // never mix languages: if any part of the sentence is recorded in Kurdish, play only the recorded parts
+  const DIST = /^(in_|then$)/;
+  const action = keys.find((k) => !DIST.test(k));
+  const actionMissing = action && !hasClip(action);
+  if (actionMissing && useTts) { await tts(keys.map((k) => TEXT[k]).filter(Boolean).join('، '), token); return; }
+  if (keys.some((k) => hasClip(k))) {
+    for (const k of keys) {
+      const url = local.get(k) || shipped.get(k);
+      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && TEXT[k]) await tts(TEXT[k], token); }
+      if (token !== queueToken) return;
+    }
+    return;
+  }
+  const missing = [];
+  for (const k of keys) {
+    const url = local.get(k) || shipped.get(k);
+    if (url) {
+      if (missing.length && useTts) await tts(missing.splice(0).join('، '), token);
+      await playUrl(url, token);
+    } else if (TEXT[k]) missing.push(TEXT[k]);
+    if (token !== queueToken) return;
+  }
+  if (missing.length && useTts) await tts(missing.join('، '), token);
+}
+
+// say(['in_300','right']) — plays clips one after another.
+// Prompts wait for the one that is already playing (nothing gets cut off),
+// unless { interrupt: true } is passed. { chime: 'camera' | 'bump' } plays a bell first.
+export function say(keys, { useTts = true, interrupt = false, chime: bell = null } = {}) {
+  if (interrupt) stopVoice();
+  const gen = generation;
+  const work = async () => {
+    if (gen !== generation) return;
+    if (bell) await chime(bell);
+    if (gen !== generation) return;
+    await playKeys(keys, useTts);
+  };
+  // whatever happens inside, the queue moves on after 20 s, so one stuck prompt can't silence the rest of the trip
+  const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, 20000))]);
+  chain = chain.then(job, job);
+  return chain;
+}
+
+// unlock audio on iOS/Android: call from a tap
+export function primeAudio() {
+  try { audioCtx(); } catch { /* no web audio */ }
+  if (!audio) return;
+  audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+  audio.play().catch(() => {});
+}
+
+/* ---------- chime (generated, no file needed) ---------- */
+let ctx = null;
+function audioCtx() {
+  if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (C) ctx = new C(); }
+  if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
+  return ctx;
+}
+// Loud, distinctive alert sounds (generated, no file). They go through a compressor so they are
+// as loud as the phone allows without crackling, and use 2–3 kHz tones that cut through engine/road noise.
+//   camera: two bursts of three sharp high beeps  (bip-bip-bip … bip-bip-BEEP)
+//   bump:   two deep "dong" knocks
+//   other:  rising two-tone
+let master = null;
+function out(c) {
+  if (master) return master;
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.002; comp.release.value = 0.15;
+  const g = c.createGain(); g.gain.value = 1.6;
+  g.connect(comp).connect(c.destination);
+  master = g;
+  return master;
+}
+function tone(c, t, f, dur, type, vol) {
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+  g.gain.setValueAtTime(vol, t + dur * 0.7);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(out(c));
+  o.start(t); o.stop(t + dur + 0.02);
+}
+export function chime(kind = 'default') {
+  const c = audioCtx(); if (!c) return Promise.resolve();
+  const t0 = c.currentTime + 0.03;
+  let end = 0;
+  if (kind === 'camera') {
+    [0, 0.55].forEach((b, i) => {
+      [0, 0.13, 0.26].forEach((s, j) => {
+        const last = i === 1 && j === 2;
+        tone(c, t0 + b + s, last ? 2600 : 2000, last ? 0.22 : 0.09, 'square', 0.5);
+        tone(c, t0 + b + s, last ? 1300 : 1000, last ? 0.22 : 0.09, 'triangle', 0.4);
+      });
+    });
+    end = 0.55 + 0.26 + 0.25;
+  } else if (kind === 'bump') {
+    [0, 0.42].forEach((s) => { tone(c, t0 + s, 740, 0.35, 'triangle', 0.9); tone(c, t0 + s, 1480, 0.18, 'sine', 0.35); });
+    end = 0.42 + 0.38;
+  } else {
+    tone(c, t0, 1046, 0.18, 'triangle', 0.8); tone(c, t0 + 0.2, 1568, 0.28, 'triangle', 0.8);
+    end = 0.5;
+  }
+  return new Promise((r) => setTimeout(r, end * 1000 + 120));
+}
+export function unlockChime() { audioCtx(); }
+// coming back to the app (after a call, another app, screen off): wake the sound up again
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { try { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); } catch { /* ignore */ } }
+  });
+}
