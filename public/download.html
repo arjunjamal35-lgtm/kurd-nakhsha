@@ -26,6 +26,19 @@
   li { background: rgba(255,255,255,.06); border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; font-size: 15px; line-height: 1.6; }
   .steps { text-align: right; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.25); border-radius: 16px; padding: 14px 16px; font-size: 14px; line-height: 1.9; }
   .steps b { color: #fbbf24; }
+  .tabs { display: flex; gap: 8px; background: rgba(255,255,255,.06); padding: 6px; border-radius: 16px; margin-bottom: 18px; }
+  .tabs button { flex: 1; border: 0; border-radius: 12px; padding: 12px; font: inherit; font-weight: 800; font-size: 16px; color: #cfe0ff; background: transparent; }
+  .tabs button.on { background: #1a8cff; color: #fff; }
+  .ios { display: none; text-align: right; }
+  body.show-ios .ios { display: block; } body.show-ios .android { display: none; }
+  .step { display: flex; gap: 14px; align-items: center; background: rgba(255,255,255,.06); border-radius: 16px; padding: 14px; margin-bottom: 10px; font-size: 15.5px; line-height: 1.7; }
+  .num { flex: none; width: 34px; height: 34px; border-radius: 50%; background: #1a8cff; display: grid; place-items: center; font-weight: 900; }
+  .pic { flex: none; width: 108px; background: #f2f2f7; border-radius: 12px; padding: 8px; color: #000; font-family: -apple-system, 'Segoe UI', sans-serif; font-size: 11px; direction: ltr; text-align: left; }
+  .pic .row { display: flex; align-items: center; justify-content: space-between; background: #fff; border-radius: 8px; padding: 6px 7px; font-weight: 600; }
+  .pic .add { color: #007aff; font-weight: 700; text-align: right; font-size: 13px; }
+  .warn { background: rgba(239,68,68,.12); border: 1px solid rgba(239,68,68,.4); border-radius: 14px; padding: 12px 14px; font-size: 14.5px; line-height: 1.8; margin-bottom: 14px; text-align: right; display: none; }
+  body.inapp .warn { display: block; }
+  .note { color: #9fb3d1; font-size: 13.5px; line-height: 1.8; margin-top: 6px; }
   footer { margin-top: 28px; color: #6f86a8; font-size: 13px; }
   footer a { color: #25d366; text-decoration: none; font-weight: 700; }
 </style>
@@ -36,9 +49,24 @@
   <h1>Kurd <span>Nakhsha</span></h1>
   <p class="tag">ڕێگای باشتر بۆ هەمووان — نەخشە و ڕێنیشاندەری کوردی</p>
 
-  <a class="btn" id="dl" href="/Kurd-Nakhsha.apk" download>⬇️ دابەزاندن بۆ ئەندرۆید</a>
-  <p class="small">بە بێبەرامبەر · نزیکەی ٨ مێگابایت</p>
-  <a class="btn alt" href="/">🌐 کردنەوە لە وێبگەڕ (iPhone و کۆمپیوتەر)</a>
+  <div class="tabs"><button id="tA" class="on" onclick="show(false)">🤖 ئەندرۆید</button><button id="tI" onclick="show(true)"> iPhone</button></div>
+
+  <div class="android">
+    <a class="btn" id="dl" href="/Kurd-Nakhsha.apk" download>⬇️ دابەزاندن بۆ ئەندرۆید</a>
+    <p class="small">بە بێبەرامبەر · نزیکەی ٨ مێگابایت</p>
+  </div>
+
+  <div class="ios" id="iphone">
+    <div class="warn">⚠️ ئێستا لە ناو فەیسبوک یان ئینستاگرامیت. لێرە ناتوانرێت دابمەزرێت.<br>لە سەرەوە دوگمەی <b>⋯</b> دابگرە و <b>Open in Safari</b> هەڵبژێرە.</div>
+    <div class="step"><div class="num">١</div><div>ئەم پەڕەیە لە <b>Safari</b> بکەرەوە، و دواتر دوگمەی خوارەوە دابگرە:<br><a class="btn" style="margin-top:8px;padding:12px;font-size:16px" href="/">📱 کردنەوەی Kurd Nakhsha</a></div></div>
+    <div class="step"><div class="num">٢</div><div>لە خوارەوەی Safari دوگمەی <b>ناردن</b> دابگرە (چوارگۆشە بە تیرێک بۆ سەرەوە).</div>
+      <div class="pic" style="text-align:center"><svg width="34" height="40" viewBox="0 0 34 40"><path d="M17 3v22M9 11l8-8 8 8" fill="none" stroke="#007aff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 17H6v20h22V17h-5" fill="none" stroke="#007aff" stroke-width="3" stroke-linejoin="round"/></svg></div></div>
+    <div class="step"><div class="num">٣</div><div>بچۆ خوارەوە و <b>Add to Home Screen</b> هەڵبژێرە.</div>
+      <div class="pic"><div class="row">Add to Home Screen <span>⊞</span></div></div></div>
+    <div class="step"><div class="num">٤</div><div>لە سەرەوە <b>Add</b> دابگرە. ئایکۆنی Kurd Nakhsha دەچێتە سەر شاشەکەت ✅</div>
+      <div class="pic"><div class="add">Add</div><div class="row" style="margin-top:6px"><img src="/icon-192.png" width="22" height="22" style="border-radius:5px"> Kurd Nakhsha</div></div></div>
+    <p class="note">لە ئایکۆنەکەوە بیکەرەوە، و مۆڵەتی <b>Location</b> بدە (Allow While Using App).<br>📌 لە iPhone، بۆ ئاگادارکردنەوەی کامێرا و ڕێنمایی، ئەپەکە با لەسەر شاشە کراوە بێت. لە کاتی ڕێنیشانداندا شاشەکە خۆی ناکوژێتەوە.</p>
+  </div>
 
   <ul>
     <li>🗣️ ڕێنمایی بە <b>دەنگی کوردی سۆرانی</b> لە هەموو پێچ و فلکەیەکدا</li>
@@ -46,10 +74,10 @@
     <li>〰️ ئاگادارکردنەوەی <b>تاسە</b> و <b>خاڵی پشکنین</b> پێش ٣٠٠ مەتر</li>
     <li>🚗 <b>قەرەباڵغی، پۆلیس، ڕووداو</b> — هەمووان بۆ یەکتری ڕاپۆرت دەکەن</li>
     <li>🎙️ دەتوانیت <b>دەنگی خۆت</b> تۆمار بکەیت و ئەپەکە بە دەنگی تۆ قسە بکات</li>
-    <li>🔒 کاتێک مۆبایل قفڵە یان ئەپێکی تر کراوەیە، هەر ئاگادارت دەکاتەوە</li>
+    <li>🔒 کاتێک مۆبایل قفڵە یان ئەپێکی تر کراوەیە، هەر ئاگادارت دەکاتەوە <small style="color:#9fb3d1">(ئەندرۆید)</small></li>
   </ul>
 
-  <div class="steps">
+  <div class="steps android">
     <b>چۆن دایبمەزرێنم؟</b><br>
     ١. دوگمەی شین دابگرە و فایلەکە دابەزێنە.<br>
     ٢. فایلەکە بکەرەوە. ئەگەر پرسیاری کرد، <b>Allow from this source</b> چالاک بکە.<br>
@@ -62,12 +90,15 @@
   </footer>
 </main>
 <script>
-  // iPhone cannot install an APK: send iPhone visitors to the web app instead
-  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) {
-    var b = document.getElementById('dl');
-    b.textContent = '📱 کردنەوەی ئەپ لە iPhone';
-    b.href = '/'; b.removeAttribute('download');
+  function show(ios) {
+    document.body.classList.toggle('show-ios', ios);
+    document.getElementById('tI').classList.toggle('on', ios);
+    document.getElementById('tA').classList.toggle('on', !ios);
   }
+  var ua = navigator.userAgent;
+  var isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (/FBAN|FBAV|FB_IAB|Instagram|Line\//.test(ua)) document.body.classList.add('inapp');
+  if (isIOS || location.hash === '#iphone') show(true); // iPhone visitors see the iPhone steps first
 </script>
 </body>
 </html>
