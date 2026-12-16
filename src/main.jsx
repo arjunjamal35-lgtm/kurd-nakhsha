@@ -18,7 +18,16 @@ const DEV_NAME = 'بەرزان جمال';
 const SHOWN_VERSION = '1'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
-const BgGeo = NATIVE && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('BackgroundGeolocation') : null;
+// find a native plugin whichever way this Capacitor version exposes it
+const nativePlugin = (name) => {
+  if (!NATIVE) return null;
+  const C = window.Capacitor;
+  try { if (C.Plugins?.[name]) return C.Plugins[name]; } catch { /* ignore */ }
+  try { if (C.registerPlugin) return C.registerPlugin(name); } catch { /* ignore */ }
+  return null;
+};
+const BgGeo = nativePlugin('BackgroundGeolocation');
+const nativeDiag = { err: '' }; // shown in the menu (GPS row) inside the Android app
 const DEV_WHATSAPP = '9647701469591'; // 0770 146 9591 with Iraq code
 const CLIP_DIST = [2000, 1000, 800, 500, 400, 300, 200, 150, 100, 50];
 const distKey = (t) => (t >= 1000 ? `in_${t / 1000}km` : `in_${t}`);
@@ -30,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '22'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '23'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -699,9 +708,13 @@ function App() {
         lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
         if (loc.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
-      }).then((id) => { if (watchId.current === 'native') watchId.current = id; }).catch(() => { watchId.current = null; });
+      }).then((id) => { if (watchId.current === 'native') watchId.current = id; }).catch((e) => { nativeDiag.err = String(e?.message || e || 'error').slice(0, 60); watchId.current = null; startGpsWeb(); });
       return;
     }
+    startGpsWeb();
+  }, [handleFix, flash]); // eslint-disable-line
+  function startGpsWeb() { // the browser's own GPS (website, or if the Android plugin failed)
+    if (watchId.current != null) return;
     watchId.current = navigator.geolocation.watchPosition(
       (p) => {
         setGpsState('ok');
@@ -713,7 +726,7 @@ function App() {
       (e) => { setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) { navigator.geolocation.clearWatch(watchId.current); watchId.current = null; } flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err'); },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
-  }, [handleFix, flash]);
+  }
   const lastMoveAt = useRef(Date.now());
   useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
   const navNow = useRef(null); navNow.current = nav;
@@ -1158,7 +1171,7 @@ function App() {
   useEffect(() => {
     // Android app: the phone's back button goes back inside the app; on the main screen it only hides the app
     // (it keeps running, so camera/bump alerts still sound) instead of closing it
-    const AppP = NATIVE && window.Capacitor.registerPlugin ? window.Capacitor.registerPlugin('App') : null;
+    const AppP = nativePlugin('App');
     if (AppP) {
       const h = AppP.addListener('backButton', () => { if (backRef.current() === 'exit') AppP.minimizeApp(); });
       return () => { Promise.resolve(h).then((x) => x?.remove?.()); };
@@ -1485,7 +1498,7 @@ function App() {
             )}
             {!standalone && !NATIVE && <button className="kw-setting" onClick={installApp}><span><Download size={19} /> دامەزراندنی ئەپ لەسەر مۆبایل</span><small>بێ وێبگەڕ</small></button>}
             <button className="kw-setting" onClick={() => { setRecents([]); flash('مێژوو سڕایەوە'); }}><span><Trash2 size={19} /> سڕینەوەی مێژوو</span></button>
-            <button className="kw-setting" onClick={() => { setSheet('home'); recenter(); }}><span><Crosshair size={19} /> GPS</span><small>{gpsState === 'ok' ? 'چالاک' : gpsState === 'denied' ? 'ڕێگەپێنەدراو' : '—'}</small></button>
+            <button className="kw-setting" onClick={() => { setSheet('home'); recenter(); }}><span><Crosshair size={19} /> GPS</span><small>{gpsState === 'ok' ? 'چالاک' : gpsState === 'denied' ? 'ڕێگەپێنەدراو' : '—'}{NATIVE && <span dir="ltr" style={{ display: 'block', fontSize: 10, opacity: 0.7 }}>{`bg:${BgGeo ? '✓' : '✗'} w:${String(watchId.current ?? '-').slice(0, 8)}${nativeDiag.err ? ` e:${nativeDiag.err}` : ''}`}</span>}</small></button>
             <div className="kw-dev">
               <div><small>ئامادەکردن</small><b>{DEV_NAME}</b></div>
               <div className="kw-wa-col">
