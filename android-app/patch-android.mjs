@@ -45,7 +45,7 @@ writeFileSync(f, x);
 // version shown in Android settings: 1
 const g = 'android/app/build.gradle';
 let b = readFileSync(g, 'utf8');
-b = b.replace(/versionName "[^"]*"/, 'versionName "1.1"').replace(/versionCode \d+/, 'versionCode 2');
+b = b.replace(/versionName "[^"]*"/, 'versionName "1.2"').replace(/versionCode \d+/, 'versionCode 3');
 // sign with our own fixed key (GitHub secret), so every new APK installs as an update over the old one
 if (process.env.KN_KEYSTORE_FILE) {
   b = b.replace(/android\s*\{/, `android {

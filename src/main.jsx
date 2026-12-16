@@ -15,7 +15,7 @@ import { initShared, watchReports, addReport, voteReport, onAdmin, adminSignIn, 
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip } from './voice.js';
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.1'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.2'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '28'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '29'; // shown as v1, v2, v3 … — add 1 on every update
 const DEFAULT_CENTER = [35.5613, 45.43]; // Sulaymaniyah
 const IRAQ_BBOX = '38.7,29.0,48.8,37.4';
 const REPORT_TTL = { checkpoint: Infinity, traffic: 2, police: 2, crash: 2, hazard: 2, closure: 12, camera: Infinity, bump: Infinity }; // hours
@@ -760,6 +760,27 @@ function App() {
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   }
+  // Android 13+: the app must ask for notifications itself (the GPS prompt only asks for location).
+  // Without it the "Kurd Nakhsha is running" notice is hidden and the phone may stop the app in the background.
+  const notifAsked = useRef(false);
+  useEffect(() => {
+    if (!NATIVE || gpsState !== 'ok' || notifAsked.current) return;
+    notifAsked.current = true;
+    const t = setTimeout(() => {
+      const LN = nativePlugin('LocalNotifications');
+      if (LN) { // app 1.2+: real Android permission prompt
+        try { Promise.resolve(LN.checkPermissions()).then((r) => { if (r?.display !== 'granted') return LN.requestPermissions(); }).catch(() => {}); } catch { /* ignore */ }
+        return;
+      }
+      // app 1.1: no prompt available, so offer to open the app's settings once
+      try { if (localStorage.getItem('kw-notif-hint')) return; localStorage.setItem('kw-notif-hint', '1'); } catch { /* ignore */ }
+      if (BgGeo && window.confirm('بۆ ئەوەی ئەپەکە لە پشتەوە کار بکات و جەرەسی کامێرا لێبدات، Notification چالاک بکە.\n\nڕێکخستنەکانی ئەپەکە بکرێتەوە؟ (Notifications ← Allow)')) {
+        try { Promise.resolve(BgGeo.openSettings()).catch(() => {}); } catch { /* ignore */ }
+      }
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [gpsState]); // eslint-disable-line
+
   const lastMoveAt = useRef(Date.now());
   useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
   const navNow = useRef(null); navNow.current = nav;
