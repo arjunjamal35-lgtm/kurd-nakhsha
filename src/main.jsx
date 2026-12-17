@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '40'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '41'; // shown as v1, v2, v3 … — add 1 on every update
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -945,6 +945,37 @@ function App() {
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
   }, []); // eslint-disable-line
   useEffect(() => { startGps(false); return () => { if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current); }; }, []); // eslint-disable-line
+
+  // ----- self-update: when a new version is published, open phones load it by themselves -----
+  // (never in the middle of a navigation: it waits until the trip ends)
+  const [newVer, setNewVer] = useState(null);
+  useEffect(() => {
+    let stop = false;
+    const check = async () => {
+      if (stop || document.hidden) return;
+      try {
+        const r = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!r.ok) return;
+        const { v } = await r.json();
+        if (v && String(v) !== APP_VERSION) setNewVer(String(v));
+      } catch { /* offline: try later */ }
+    };
+    const t0 = setTimeout(check, 8000);
+    const iv = setInterval(check, 10 * 60 * 1000);
+    const onVis = () => { if (!document.hidden) check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearTimeout(t0); clearInterval(iv); document.removeEventListener('visibilitychange', onVis); };
+  }, []);
+  useEffect(() => {
+    if (!newVer || nav) return;
+    let done = null;
+    try { done = sessionStorage.getItem('kw-updated-to'); } catch { /* blocked */ }
+    if (done === newVer) return; // already reloaded once for this version: don't loop
+    try { sessionStorage.setItem('kw-updated-to', newVer); } catch { /* blocked */ }
+    flash('وەشانی نوێ هات — نوێ دەبێتەوە…');
+    const t = setTimeout(() => location.reload(), 1500);
+    return () => clearTimeout(t);
+  }, [newVer, nav]); // eslint-disable-line
 
   // keep the screen awake while navigating
   // (Wake Lock where the phone supports it, otherwise a tiny silent looping video, which also keeps the screen on in the Android app)
