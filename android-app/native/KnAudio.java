@@ -49,6 +49,54 @@ public class KnAudio extends Plugin {
         call.resolve(r);
     }
 
+    // one "session" at a time: the phone's original audio settings are saved once and always put back
+    private boolean active = false;
+    private int baseMode = AudioManager.MODE_NORMAL;
+    private boolean baseSpeaker = false;
+    private PluginCall current;
+    private Runnable safety;
+
+    private boolean bluetoothConnected(AudioManager a) {
+        try {
+            for (AudioDeviceInfo d : a.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private void useSpeaker(AudioManager a) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (AudioDeviceInfo d : a.getAvailableCommunicationDevices()) {
+                if (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { a.setCommunicationDevice(d); return; }
+            }
+        } else {
+            a.setSpeakerphoneOn(true);
+        }
+    }
+
+    // stop playing, put the phone's audio back as it was, and answer the waiting call
+    private void finish() {
+        main.removeCallbacksAndMessages(null);
+        if (player != null) { try { player.release(); } catch (Exception ignored) { } player = null; }
+        if (active) {
+            final AudioManager a = am();
+            try {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    a.clearCommunicationDevice();
+                } else {
+                    a.setBluetoothScoOn(false);
+                    a.stopBluetoothSco();
+                    a.setSpeakerphoneOn(baseSpeaker);
+                }
+                a.setMode(baseMode);
+            } catch (Exception ignored) { }
+            active = false;
+        }
+        if (current != null) { PluginCall c = current; current = null; c.resolve(); }
+    }
+
     @PluginMethod
     public void play(PluginCall call) {
         final JSArray urls = call.getArray("urls");
@@ -62,62 +110,45 @@ public class KnAudio extends Plugin {
         }
         if (list.isEmpty()) { call.resolve(); return; }
 
-        final AudioManager a = am();
-        final int oldMode = a.getMode();
-        final boolean oldSpeaker = a.isSpeakerphoneOn();
-        final Runnable restore = () -> main.postDelayed(() -> {
+        main.post(() -> {
+            finish(); // a previous prompt still going: end it cleanly first
+            current = call;
+            final AudioManager a = am();
             try {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    a.clearCommunicationDevice();
-                } else {
-                    if ("call".equals(route)) { a.setBluetoothScoOn(false); a.stopBluetoothSco(); }
-                    a.setSpeakerphoneOn(oldSpeaker);
-                }
-                a.setMode(oldMode);
-            } catch (Exception ignored) { }
-        }, 400);
-        final Runnable start = () -> playNext(list, 0, route, call, restore);
-
-        try {
-            if ("call".equals(route)) {
-                a.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                boolean ok = false;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    for (AudioDeviceInfo d : a.getAvailableCommunicationDevices()) {
-                        if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) { ok = a.setCommunicationDevice(d); break; }
+                long wait = 0;
+                if (!"media".equals(route)) {
+                    baseMode = a.getMode();
+                    baseSpeaker = a.isSpeakerphoneOn();
+                    active = true;
+                    a.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    boolean toCar = false;
+                    if ("call".equals(route) && bluetoothConnected(a)) {
+                        if (Build.VERSION.SDK_INT >= 31) {
+                            for (AudioDeviceInfo d : a.getAvailableCommunicationDevices()) {
+                                if (d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) { toCar = a.setCommunicationDevice(d); break; }
+                            }
+                        } else {
+                            a.startBluetoothSco();
+                            a.setBluetoothScoOn(true);
+                            toCar = true;
+                        }
                     }
-                } else {
-                    a.startBluetoothSco();
-                    a.setBluetoothScoOn(true);
-                    ok = true;
+                    if (!toCar) useSpeaker(a); // no car (or it refused): loudspeaker, never the quiet earpiece
+                    wait = toCar ? 1600 : 200;  // the car needs a moment to switch from the radio to phone audio
                 }
-                // the car needs a moment to switch from the radio to phone audio
-                main.postDelayed(start, ok ? 1600 : 100);
-            } else if ("phone".equals(route)) {
-                a.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                if (Build.VERSION.SDK_INT >= 31) {
-                    for (AudioDeviceInfo d : a.getAvailableCommunicationDevices()) {
-                        if (d.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { a.setCommunicationDevice(d); break; }
-                    }
-                } else {
-                    a.setSpeakerphoneOn(true);
-                }
-                main.postDelayed(start, 200);
-            } else {
-                start.run();
+                // never leave the phone stuck in "call" mode, whatever happens
+                long total = wait + 15000L * list.size();
+                main.postDelayed(this::finish, total);
+                main.postDelayed(() -> playNext(list, 0, route, call), wait);
+            } catch (Exception e) {
+                finish();
             }
-        } catch (Exception e) {
-            restore.run();
-            call.reject(String.valueOf(e.getMessage()));
-        }
+        });
     }
 
-    private void playNext(final List<String> list, final int i, final String route, final PluginCall call, final Runnable done) {
-        if (i >= list.size()) {
-            done.run();
-            call.resolve();
-            return;
-        }
+    private void playNext(final List<String> list, final int i, final String route, final PluginCall call) {
+        if (call != current) return; // replaced by a newer prompt
+        if (i >= list.size()) { main.postDelayed(this::finish, 300); return; }
         try {
             if (player != null) { try { player.release(); } catch (Exception ignored) { } }
             player = new MediaPlayer();
@@ -128,11 +159,11 @@ public class KnAudio extends Plugin {
                     .build());
             player.setDataSource(list.get(i));
             player.setOnPreparedListener(MediaPlayer::start);
-            player.setOnCompletionListener(mp -> playNext(list, i + 1, route, call, done));
-            player.setOnErrorListener((mp, what, extra) -> { playNext(list, i + 1, route, call, done); return true; });
+            player.setOnCompletionListener(mp -> playNext(list, i + 1, route, call));
+            player.setOnErrorListener((mp, what, extra) -> { playNext(list, i + 1, route, call); return true; });
             player.prepareAsync();
         } catch (Exception e) {
-            playNext(list, i + 1, route, call, done);
+            playNext(list, i + 1, route, call);
         }
     }
 }
