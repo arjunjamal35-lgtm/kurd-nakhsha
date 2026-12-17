@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'android-app/**'
+      - 'public/apk.json'
       - '.github/workflows/android.yml'
 
 permissions:
@@ -41,8 +42,18 @@ jobs:
         env:
           KN_KEY_PASS: ${{ secrets.KN_KEY_PASS }}
       - run: mkdir -p ../out && cp android/app/build/outputs/apk/release/app-release.apk ../out/Kurd-Nakhsha.apk
+      # v46: the file that lets links to the site open straight in the app (copy it to public/.well-known/)
+      - name: assetlinks.json
+        env:
+          KN_KEY_PASS: ${{ secrets.KN_KEY_PASS }}
+        run: |
+          FP=$(keytool -list -v -keystore "$KN_KEYSTORE_FILE" -storepass "$KN_KEY_PASS" -alias kn | grep -m1 'SHA256:' | sed 's/.*SHA256: *//')
+          printf '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.barzan.kurdnakhsha","sha256_cert_fingerprints":["%s"]}}]\n' "$FP" > ../out/assetlinks.json
+          cat ../out/assetlinks.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
           name: Kurd Nakhsha (build ${{ github.run_number }})
-          files: out/Kurd-Nakhsha.apk
+          files: |
+            out/Kurd-Nakhsha.apk
+            out/assetlinks.json

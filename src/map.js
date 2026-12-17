@@ -156,7 +156,7 @@ export function createMap(container, center, handlers) {
   map.on('contextmenu', (e) => handlers.onLongPress?.([e.lngLat.lat, e.lngLat.lng]));
 
   /* markers */
-  let userMarker = null, userKind = null, destMarker = null;
+  let userMarker = null, userKind = null, destMarker = null, friendMarker = null;
   const reportMarkers = new Map();
 
   return {
@@ -204,7 +204,13 @@ export function createMap(container, center, handlers) {
         } else if (m._kwHtml !== html) { // e.g. a camera's speed limit was changed: redraw it now
           m.getElement().innerHTML = html; m._kwHtml = html;
         }
-        m.setPopup(new maplibregl.Popup({ offset: 30, closeButton: false, maxWidth: '240px' }).setHTML(popup));
+        // v46: only touch the card when its text changed, and keep an open card open
+        if (m._kwPop !== popup) {
+          const cur = m.getPopup();
+          if (cur) cur.setHTML(popup);
+          else m.setPopup(new maplibregl.Popup({ offset: 30, closeButton: false, maxWidth: '240px' }).setHTML(popup));
+          m._kwPop = popup;
+        }
       });
     },
     // red stretches of road where someone reported traffic
@@ -253,6 +259,46 @@ export function createMap(container, center, handlers) {
     },
     flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
     resetView() { map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
+    // v46: a friend's car (live trip link)
+    setFriend(pos) {
+      if (!pos) { friendMarker?.remove(); friendMarker = null; return; }
+      if (!friendMarker) friendMarker = new maplibregl.Marker({ element: el('kw-friend', '<span>🚗</span>'), anchor: 'center' }).setLngLat(ll(pos)).addTo(map);
+      else friendMarker.setLngLat(ll(pos));
+    },
+    // v46: addresses of the map pieces (tiles) along a route, for "save the map for this route"
+    routeTileUrls(coords, zMin = 6, zMax = 14) {
+      let tpl = null;
+      for (const id of Object.keys(map.getStyle()?.sources || {})) {
+        const src = map.getSource(id);
+        if (src?.type === 'vector' && Array.isArray(src.tiles) && src.tiles[0]) { tpl = src.tiles[0]; break; }
+      }
+      if (!tpl) return [];
+      const keys = new Set();
+      const tileOf = (lat, lng, z) => {
+        const n = 2 ** z;
+        const x = Math.floor(((lng + 180) / 360) * n);
+        const r = (lat * Math.PI) / 180;
+        const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+        return [x, y];
+      };
+      // a point every ~250 m along the route
+      const pts = [];
+      for (let i = 0; i < coords.length; i++) {
+        if (i === 0) { pts.push(coords[0]); continue; }
+        const [a, b] = [coords[i - 1], coords[i]];
+        const d = Math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180));
+        const parts = Math.max(1, Math.ceil(d / 250));
+        for (let k = 1; k <= parts; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / parts, a[1] + ((b[1] - a[1]) * k) / parts]);
+      }
+      for (let z = zMin; z <= zMax; z++) {
+        const pad = z >= 12 ? 1 : 0; // close zooms: also the pieces on both sides of the road
+        for (const [la, ln] of pts) {
+          const [x, y] = tileOf(la, ln, z);
+          for (let dx = -pad; dx <= pad; dx++) for (let dy = -pad; dy <= pad; dy++) keys.add(`${z}/${x + dx}/${y + dy}`);
+        }
+      }
+      return [...keys].slice(0, 5000).map((k) => { const [z, x, y] = k.split('/'); return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
+    },
     destroy() { map.remove(); },
   };
 }

@@ -213,6 +213,43 @@ function nativeUrls(keys, bell) {
   return out;
 }
 
+// v46: the new Android app (build 6+) plays everything itself: shipped clips, clips recorded in the app
+// and, for anything not recorded, Android's own text-to-speech. This keeps working with the screen off
+// and lowers music while it speaks, also when no Bluetooth is connected.
+let nativeInfo = null; // last answer of KnAudio.info(), refreshed now and then
+async function knInfo() {
+  if (nativeInfo && Date.now() - nativeInfo.at < 15000) return nativeInfo;
+  try { const i = await Promise.resolve(knAudio.info()); nativeInfo = { ...(i || {}), at: Date.now() }; } catch { nativeInfo = { at: Date.now() }; }
+  return nativeInfo;
+}
+const blobB64 = (blob) => new Promise((res) => {
+  const r = new FileReader();
+  r.onload = () => res(String(r.result).split(',')[1] || '');
+  r.onerror = () => res('');
+  r.readAsDataURL(blob);
+});
+async function nativeItems(keys, bell, useTts, ttsOk) {
+  await loadVoice();
+  const items = [];
+  if (bell) items.push({ url: new URL(CHIME_FILE[bell] || CHIME_FILE.default, location.origin).href });
+  const DIST = /^(in_|then$)/;
+  const action = keys.find((k) => !DIST.test(k));
+  // same rule as the web player: never mix a recorded Kurdish part with a machine-read part
+  if (action && !hasClip(action)) {
+    if (!useTts || !ttsOk) return items.length ? items : null;
+    items.push({ text: keys.map((k) => TEXT[k]).filter(Boolean).join('، ') });
+    return items;
+  }
+  for (const k of keys) {
+    if (local.has(k)) {
+      const blob = await getClipBlob(k).catch(() => null);
+      if (blob) { items.push({ b64: await blobB64(blob), ext: /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm' }); continue; }
+    }
+    const u = shipped.get(k);
+    if (u) items.push({ url: new URL(u, location.origin).href });
+  }
+  return items.length ? items : null;
+}
 // { valid: () => bool } is checked right before the prompt plays: an alert that waited in the queue
 // is dropped if it no longer applies (e.g. the car already passed the camera)
 export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null } = {}) {
@@ -222,6 +259,16 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
     if (gen !== generation) return;
     if (valid && !valid()) return;
     if (route !== 'media' && knAudio) {
+      const info = await knInfo();
+      if (info.items) {
+        let r = route;
+        if (r === 'auto') r = info.bluetooth ? 'call' : 'media';
+        const items = await nativeItems(keys, bell, useTts, !!info.tts);
+        if (gen !== generation || (valid && !valid())) return;
+        if (items) { try { await Promise.resolve(knAudio.play({ items, route: r })); return; } catch { /* fall back to the web player */ } }
+      }
+    }
+    if (route !== 'media' && knAudio && !(nativeInfo && nativeInfo.items)) {
       // v45 'auto': Bluetooth connected (car on radio or music) -> sent as a call so it is always heard; no Bluetooth -> normal player on the phone
       let r = route;
       if (r === 'auto') { try { const i = await Promise.resolve(knAudio.info()); r = i && i.bluetooth === false ? 'media' : 'call'; } catch { r = 'call'; } }

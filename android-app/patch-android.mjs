@@ -30,6 +30,12 @@ const filters = `
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="maps.google.com" />
                 <data android:scheme="https" android:host="maps.app.goo.gl" />
+            </intent-filter>
+            <!-- v46: our own links open straight in the app (needs public/.well-known/assetlinks.json on the site) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="kurdwaze-barzan.vercel.app" />
             </intent-filter>
             <intent-filter>
@@ -43,10 +49,12 @@ const filters = `
 if (!x.includes('android:scheme="geo"')) x = x.replace(/(<activity[\s\S]*?)(\n\s*<\/activity>)/, `$1${filters}$2`);
 writeFileSync(f, x);
 
-// version shown in Android settings: 1
+// v46: the app's version comes from one place, public/apk.json (the website reads the same file
+// to know when installed apps are old). Change only that file for a new APK.
+const apk = JSON.parse(readFileSync('../public/apk.json', 'utf8'));
 const g = 'android/app/build.gradle';
 let b = readFileSync(g, 'utf8');
-b = b.replace(/versionName "[^"]*"/, 'versionName "1.3.1"').replace(/versionCode \d+/, 'versionCode 5');
+b = b.replace(/versionName "[^"]*"/, `versionName "${apk.version}"`).replace(/versionCode \d+/, `versionCode ${apk.build}`);
 // sign with our own fixed key (GitHub secret), so every new APK installs as an update over the old one
 if (process.env.KN_KEYSTORE_FILE) {
   b = b.replace(/android\s*\{/, `android {

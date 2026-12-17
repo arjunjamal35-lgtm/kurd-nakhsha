@@ -5,7 +5,8 @@
   "server": {
     "url": "https://kurdwaze-barzan.vercel.app",
     "androidScheme": "https",
-    "cleartext": false
+    "cleartext": false,
+    "errorPath": "error.html"
   },
   "android": {
     "backgroundColor": "#000914",

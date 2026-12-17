@@ -1,4 +1,4 @@
-import { allowed } from './_guard.js';
+import { allowed, tooMany } from './_guard.js';
 // Kurdish (Sorani) speech-to-text via Google Cloud Speech-to-Text V2 (Chirp 2, ckb-IQ).
 // Vercel serverless function. Needs one environment variable on Vercel:
 //   GOOGLE_STT_KEY = the whole service-account JSON key (copy-paste the file content)
@@ -44,6 +44,8 @@ export default async function handler(req, res) {
   if (req.method === 'GET') return res.status(200).json({ on: !!(key?.private_key && key?.client_email) });
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   if (!key?.private_key || !key?.client_email) return res.status(501).json({ error: 'not_configured' });
+  // v46: at most 30 voice searches per address per hour (each one costs money on Google)
+  if (tooMany(req, 30, 3600e3)) return res.status(429).json({ error: 'too_many' });
   try {
     const audio = await readBody(req);
     if (audio.length < 1000) return res.status(400).json({ error: 'empty' });

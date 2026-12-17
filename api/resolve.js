@@ -1,7 +1,8 @@
 import { allowed } from './_guard.js';
 // Short Google Maps links (maps.app.goo.gl/…, goo.gl/maps/…) hide the coordinates behind redirects.
 // This follows the redirects (Google hosts only) and returns the final long URL so the app can read the place.
-const HOSTS = /^(maps\.app\.goo\.gl|goo\.gl|maps\.google\.[a-z.]+|(www\.)?google\.[a-z.]+|g\.co)$/i;
+// v46: only real Google addresses (google.com, google.iq, google.co.uk …), not e.g. google.com.example.net
+const HOSTS = /^(maps\.app\.goo\.gl|goo\.gl|g\.co|(maps\.|www\.)?google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2}))$/i;
 
 export default async function handler(req, res) {
   if (!allowed(req)) return res.status(403).json({ error: 'forbidden' });

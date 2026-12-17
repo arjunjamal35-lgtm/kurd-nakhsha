@@ -442,3 +442,32 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-apkup span { flex: 1; }
 .kw-apkup-go { border: 0; border-radius: 12px; padding: 8px 14px; background: #fff; color: #0a6fd6; font: inherit; font-weight: 800; }
 .kw-apkup-x { border: 0; background: transparent; color: #fff; padding: 4px; display: grid; place-items: center; }
+/* v46: checkpoint waiting time on the checkpoint card */
+.kw-pop-wait { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.kw-pop-wait em { font-style: normal; font-weight: 800; color: #0f766e; font-size: 13px; }
+.kw-pop-wait small { color: #64748b; font-size: 11px; }
+.kw-pop-wait div { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.kw-pop-wait button { padding: 6px 4px; border-radius: 8px; background: #ecfdf5; color: #0f766e; font-size: 11px; font-weight: 700; }
+/* v46 */
+.kw-weather { margin: 8px 2px 0; padding: 8px 10px; border-radius: 10px; background: #fff7ed; color: #9a3412; font-size: 13px; font-weight: 700; }
+.kw-offline-btn { display: flex; align-items: center; gap: 6px; justify-content: center; width: 100%; margin-top: 8px; padding: 9px; border-radius: 11px; background: #eef4ff; color: #0a6fe0; font-size: 13px; font-weight: 700; }
+.kw-offline-toast { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 74px); left: 50%; transform: translateX(-50%); z-index: 60; padding: 8px 14px; border-radius: 999px; background: #0f172a; color: #fff; font-size: 13px; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.kw-offline-toast.done { background: #047857; cursor: pointer; }
+.kw-lanes { display: flex; gap: 4px; justify-content: center; margin-top: 6px; }
+.kw-lanes span { min-width: 30px; padding: 3px 4px; border-radius: 6px; text-align: center; font-size: 18px; line-height: 1.2; color: rgba(255,255,255,.35); border: 1px solid rgba(255,255,255,.18); }
+.kw-lanes span.on { color: #fff; border-color: #fff; background: rgba(255,255,255,.14); }
+.kw-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.kw-cats button { padding: 7px 11px; border-radius: 999px; background: #f1f5f9; font-size: 13px; font-weight: 700; }
+.kw-cats button.on { background: #0a6fe0; color: #fff; }
+.kw-along-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid rgba(100,116,139,.15); }
+.kw-along-ic { font-size: 22px; }
+.kw-along-txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.kw-along-txt b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kw-along-txt small { color: #64748b; font-size: 12px; }
+.kw-along-row button { padding: 7px 12px; border-radius: 10px; background: #0a6fe0; color: #fff; font-weight: 700; font-size: 13px; }
+.kw-along-sheet { max-height: 70vh; overflow-y: auto; }
+.kw-friend-card { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); left: 12px; right: 12px; z-index: 55; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px; border-radius: 14px; background: #fff; color: #0f172a; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+.kw-friend-card b { flex: 1; font-size: 14px; }
+.kw-friend-card small { width: 100%; color: #64748b; font-size: 12px; order: 3; }
+.kw-friend { font-size: 26px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.4)); }
+.kw-sos-row span { color: #dc2626; }

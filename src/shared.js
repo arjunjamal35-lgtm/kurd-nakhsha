@@ -21,30 +21,105 @@ export async function initShared() {
   } catch { return null; }
 }
 
+// v46: one list of report types and their choices, shared by the app and checked again by firestore.rules
+export const REPORT_SUBS = {
+  traffic: ['قەرەباڵغی مامناوەند', 'قەرەباڵغی زۆر', 'وەستاو'],
+  police: ['دیار', 'شاراوە', 'لای بەرامبەر'],
+  crash: ['بچووک', 'گەورە', 'لای بەرامبەر'],
+  hazard: ['شت لەسەر ڕێگا', 'چاڵ', 'ئۆتۆمبێلی وەستاو', 'ئاژەڵ', 'تەم/بەفر'],
+  closure: ['ڕێگا داخراوە', 'کاری ڕێگا'],
+  checkpoint: ['خاڵی پشکنین', 'سەیطەرە'],
+  camera: ['کامێرای خێرایی', 'کامێرای ترافیک لایت', 'کامێرای مۆبایل'],
+  bump: ['تاسەی ئاسایی', 'تاسەی بەرز', 'چەند تاسەیەک'],
+  wait: ['بێ وەستان', 'کەمتر لە ١٠ خولەک', '١٠–٣٠ خولەک', 'زیاتر لە ٣٠ خولەک'],
+};
+const LONG = ['camera', 'bump', 'checkpoint'];
+const TWO_DAYS = 2 * 864e5;
+
+// anything read from the cloud is checked before the app uses it
+function clean(d) {
+  const x = d.data();
+  const type = String(x.type || '');
+  if (!REPORT_SUBS[type]) return null;
+  const lat = +x.lat, lng = +x.lng;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const sub = typeof x.sub === 'string' ? x.sub.slice(0, 40) : '';
+  const limit = Number.isInteger(x.limit) && x.limit >= 5 && x.limit <= 140 ? x.limit : 0;
+  return { id: `f${d.id}`, fid: d.id, type, sub, ...(limit ? { limit } : {}), pos: [lat, lng], t: x.createdAt?.toMillis?.() || Date.now(),
+    expiresAt: +x.expiresAt || 0, up: Math.max(0, +x.up || 0), down: Math.max(0, +x.down || 0), source: 'cloud' };
+}
+
+// v46: two listeners instead of one.
+// 1) short-lived reports (traffic, police ...): only those that end within the next two days
+// 2) cameras, bumps and checkpoints: also kept on the phone, so they show at once and without internet
+const PERM_KEY = 'kw-cloud-perm';
 export function watchReports(onData, onError) {
   if (!api) return () => {};
   const { db, fs } = api;
-  const q = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>', Date.now()), fs.limit(4000));
-  return fs.onSnapshot(q, (snap) => {
-    onData(snap.docs.map((d) => {
-      const x = d.data();
-      return { id: `f${d.id}`, fid: d.id, type: x.type, sub: x.sub || '', ...(x.limit ? { limit: x.limit } : {}), pos: [x.lat, x.lng], t: x.createdAt?.toMillis?.() || Date.now(), expiresAt: x.expiresAt, up: x.up || 0, down: x.down || 0, source: 'cloud' };
-    }));
-  }, (e) => onError?.(e));
+  let temp = [], perm = [];
+  try { const c = JSON.parse(localStorage.getItem(PERM_KEY)); if (Array.isArray(c?.items)) perm = c.items; } catch { /* start fresh */ }
+  const emit = () => onData([...temp, ...perm]);
+  let stopTemp = () => {}, stopPerm = () => {};
+  const start = () => {
+    stopTemp(); stopPerm();
+    const now = Date.now();
+    const q1 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>', now), fs.where('expiresAt', '<', now + TWO_DAYS), fs.limit(3000));
+    stopTemp = fs.onSnapshot(q1, (snap) => { temp = snap.docs.map(clean).filter(Boolean); emit(); }, (e) => onError?.(e));
+    const q2 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>=', now + TWO_DAYS), fs.limit(5000));
+    stopPerm = fs.onSnapshot(q2, (snap) => {
+      perm = snap.docs.map(clean).filter((r) => r && LONG.includes(r.type));
+      emit();
+      try { localStorage.setItem(PERM_KEY, JSON.stringify({ at: Date.now(), items: perm })); } catch { /* storage full */ }
+    }, () => {});
+  };
+  if (perm.length) emit();
+  start();
+  const again = setInterval(start, 6 * 3600e3); // the "next two days" window moves with time
+  return () => { clearInterval(again); stopTemp(); stopPerm(); };
+}
+export function forgetCloudItem(fid) {
+  try { const c = JSON.parse(localStorage.getItem(PERM_KEY)); if (c?.items) { c.items = c.items.filter((r) => r.fid !== fid); localStorage.setItem(PERM_KEY, JSON.stringify(c)); } } catch { /* ignore */ }
 }
 
 export async function addReport({ type, sub, limit, pos, ttlMs }) {
   const { db, fs } = api;
-  const doc = { type, sub: sub || '', lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), createdAt: fs.serverTimestamp(), expiresAt: Math.round(Date.now() + ttlMs), up: 0, down: 0 };
+  const end = Math.round(Date.now() + ttlMs);
+  const doc = { type, sub: sub || '', lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), createdAt: fs.serverTimestamp(), expiresAt: end, ttlAt: fs.Timestamp.fromMillis(end), up: 0, down: 0 };
   if (limit) doc.limit = limit;
   await fs.addDoc(fs.collection(db, 'reports'), doc);
 }
 
-export async function voteReport(fid, kind, extendMs) {
+// one vote per phone for each report
+const VOTED = 'kw-voted';
+export function alreadyVoted(fid) { try { return (JSON.parse(localStorage.getItem(VOTED)) || []).includes(fid); } catch { return false; } }
+export async function voteReport(fid, kind, extendMs, oldEnd = 0) {
   const { db, fs } = api;
+  if (alreadyVoted(fid)) { const e = new Error('voted'); e.code = 'voted'; throw e; }
   const patch = { [kind]: fs.increment(1) };
-  if (extendMs) patch.expiresAt = Math.round(Date.now() + extendMs);
+  if (extendMs) { // never make a report end sooner than it already would
+    const end = Math.round(Math.max(oldEnd, Date.now() + extendMs));
+    if (end > oldEnd) { patch.expiresAt = end; patch.ttlAt = fs.Timestamp.fromMillis(end); }
+  }
   await fs.updateDoc(fs.doc(db, 'reports', fid), patch);
+  try { const l = JSON.parse(localStorage.getItem(VOTED)) || []; l.push(fid); localStorage.setItem(VOTED, JSON.stringify(l.slice(-500))); } catch { /* ignore */ }
+}
+
+// ---- live trip sharing (v46): the phone writes its place every 20 s, anyone with the link can watch ----
+export async function startTrip(info) {
+  const { db, fs } = api;
+  const id = (crypto.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/-/g, '').slice(0, 20);
+  await fs.setDoc(fs.doc(db, 'trips', id), { ...tripDoc(info), startedAt: fs.serverTimestamp() });
+  return id;
+}
+const tripDoc = (x) => ({ lat: +x.pos[0].toFixed(5), lng: +x.pos[1].toFixed(5), dest: String(x.dest || '').slice(0, 60), eta: Math.round(x.eta || 0), left: Math.round(x.left || 0), at: Date.now(), until: Math.round(x.until), done: !!x.done });
+export async function updateTrip(id, info) {
+  const { db, fs } = api;
+  await fs.updateDoc(fs.doc(db, 'trips', id), tripDoc(info));
+}
+export function watchTrip(id, cb) {
+  if (!api) return () => {};
+  const { db, fs } = api;
+  return fs.onSnapshot(fs.doc(db, 'trips', id), (d) => cb(d.exists() ? d.data() : null), () => cb(null));
 }
 
 /* ---------- admin: sign in with Google, delete wrong cameras/bumps for everyone ---------- */
@@ -77,6 +152,9 @@ export async function adminSignOut() { const { m, auth: a } = await auth(); awai
 export async function deleteReport(fid) {
   const { db, fs } = api;
   await fs.deleteDoc(fs.doc(db, 'reports', fid));
+  // phones that keep cameras/bumps saved learn about the delete from this list
+  await fs.setDoc(fs.doc(db, 'removed', `cloud_${fid}`), { key: `cloud:${fid}`, type: 'cloud', at: fs.serverTimestamp() }).catch(() => {});
+  forgetCloudItem(fid);
 }
 // cameras/bumps that are not in the database (OpenStreetMap / hazards.json) are removed by listing them in "removed"
 export const hazardKey = (r) => `${r.type}@${r.pos[0].toFixed(5)},${r.pos[1].toFixed(5)}`;
