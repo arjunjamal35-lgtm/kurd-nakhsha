@@ -435,11 +435,7 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-sat-btn.on { background: #1a8cff; color: #fff; }
 
 /* ---------- v40: car audio route ---------- */
-.kw-route-audio { flex-direction: column; align-items: stretch; gap: 8px; }
-.kw-route-audio .kw-seg { align-self: stretch; display: flex; }
-.kw-route-audio .kw-seg button { flex: 1; }
 .kw-hint { color: var(--muted, #8a94a6); font-size: 11.5px; line-height: 1.6; }
-.kw-route-audio .kw-hint { white-space: normal; overflow: visible; text-overflow: clip; max-width: none; }
 
 /* v44: notice that a newer Android app (APK) is out */
 .kw-apkup { position: absolute; z-index: 999; top: calc(84px + var(--safe-t)); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 16px; background: #0a6fd6; color: #fff; font-size: 14px; font-weight: 700; box-shadow: var(--shadow); }

@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '44'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '45'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build: keep it the same as versionCode in android-app/patch-android.mjs.
 // Installed apps with an older build show a notice to download the new one.
 const LATEST_APK_BUILD = 5;
@@ -493,10 +493,9 @@ function App() {
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
   const [sat, setSat] = useStored('kw-sat', false); // aerial photo map
-  // Android app: where the voice plays — media (default), as a Bluetooth phone call (works when the car is on radio), or the phone speaker
   const KnAudio = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnAudio') ? nativePlugin('KnAudio') : null), []); // only in app 1.3+
-  const [audioRoute, setAudioRoute] = useStored('kw-audio-route', 'media');
-  useEffect(() => { setVoiceRoute(KnAudio ? audioRoute : 'media', KnAudio); }, [audioRoute, KnAudio]);
+  // v45: no setting any more — with Bluetooth the voice goes to the car as a call (heard over radio or music), without it on the phone
+  useEffect(() => { setVoiceRoute(KnAudio ? 'auto' : 'media', KnAudio); }, [KnAudio]);
   const [showAdded, setShowAdded] = useState(false); // admin: list of cameras/bumps/checkpoints people added
   const [vehicle, setVehicle] = useStored('kw-vehicle', 'sedan');
   useEffect(() => { if (!VEHICLES[vehicle]) setVehicle('sedan'); }, [vehicle]); // e.g. the removed pickup
@@ -1140,7 +1139,7 @@ function App() {
 
   const startNav = (withDemo = false) => {
     const route = routes[routeIdx]; if (!route) return;
-    spoken.current = {}; alerted.current = {};
+    spoken.current = {}; alerted.current = {}; passTrack.current = {};
     setNav({ route, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0, startedAt: Date.now() });
     setFollow(true); setSheet('nav'); setDemo(withDemo);
     if (withDemo) { lastFix.current = null; handleFix(route.coords[0], bearing(route.coords[0], route.coords[Math.min(3, route.coords.length - 1)]), 0); }
@@ -1303,29 +1302,45 @@ function App() {
   };
   const confirmPick = () => submitReport(reportType, reportSub, reportLimit, M.current?.getCenter());
 
-  // ----- proximity alerts: chime + voice within 300 m ahead (with or without a route) -----
+  // ----- proximity alerts: chime + voice for what is AHEAD (with or without a route) -----
+  // v45: warn earlier at speed (≈16 s before, 300–700 m), only for things in front of the car,
+  // never once they are passed, and drop a queued warning if the car passed before it could play
   const [nearAlert, setNearAlert] = useState(null);
+  const passTrack = useRef({}); // id -> { last, min, passed }
   useEffect(() => {
     if (!pos) return;
     const moving = !!nav || demo || speed >= 8;
+    const alertDist = Math.max(ALERT_RADIUS, Math.min(700, (speed / 3.6) * 16));
     const r = nav?.route;
     const snap = r ? snapToLine(pos, r.coords, r.cum, nav.hint) : null;
+    const onRoute = r && snap.dist < 60;
     let closest = null;
     for (const rep of liveReports) {
       const d = haversine(pos, rep.pos);
-      if (d > 600) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; continue; }
-      if (!moving) continue;
+      if (d > 1200) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; delete passTrack.current[rep.id]; continue; }
+      const tr = passTrack.current[rep.id] || (passTrack.current[rep.id] = { last: null, min: d, passed: false });
+      const last = tr.last;
+      tr.last = d;
+      if (d < tr.min) tr.min = d;
+      // passed: we came close and are now moving away again
+      if (!tr.passed && tr.min < 80 && d > tr.min + 30) tr.passed = true;
+      if (tr.passed || !moving) continue;
       let ahead = null;
-      if (r && snap.dist < 60) {
+      if (onRoute) {
         const rs = snapToLine(rep.pos, r.coords, r.cum, snap.index);
         const a = rs.along - snap.along;
         if (rs.dist < 35 && a > 0) ahead = a;
+        else if (rs.dist < 35 && a < -15 && d < 200) tr.passed = true; // already behind us on the route
       } else {
         const diff = Math.abs(((bearing(pos, rep.pos) - heading + 540) % 360) - 180);
-        if (diff < 40) ahead = d;
+        const along = d * Math.cos((diff * Math.PI) / 180);
+        const cross = Math.abs(d * Math.sin((diff * Math.PI) / 180));
+        if (diff > 110 && d < 150 && speed >= 15) tr.passed = true; // it is behind the car
+        else if (diff < 40 && along > 10 && cross < Math.max(60, along * 0.4) && (last == null || d < last + 3)) ahead = d;
       }
-      if (ahead == null || ahead > ALERT_RADIUS) continue;
+      if (ahead == null || ahead > alertDist) continue;
       if (!closest || ahead < closest.dist) closest = { rep, dist: ahead };
+      const stillAhead = () => !passTrack.current[rep.id]?.passed;
       if (!alerted.current[rep.id]) {
         alerted.current[rep.id] = 1;
         if (justAdded.current && Date.now() - justAdded.current.t < 120000 && haversine(justAdded.current.pos, rep.pos) < 30) continue;
@@ -1334,11 +1349,11 @@ function App() {
         const t = reportById[rep.type];
         flash(`${t.label}${rep.limit ? ` (${rep.limit})` : ''} لە ${fmtDist(ahead)} ی پێشەوە`, 'warn');
         navigator.vibrate?.([120, 80, 120]);
-        if (voiceOn) say([`alert_${rep.type}`], { chime: rep.type === 'camera' ? 'camera' : rep.type === 'bump' ? 'bump' : 'default' });
+        if (voiceOn) say([`alert_${rep.type}`], { chime: rep.type === 'camera' ? 'camera' : rep.type === 'bump' ? 'bump' : 'default', valid: stillAhead });
       }
       if (rep.type === 'camera' && rep.limit && speed > rep.limit + 5 && !alerted.current[rep.id + 's']) {
         alerted.current[rep.id + 's'] = 1;
-        if (voiceOn) say(['speeding'], { chime: 'camera' });
+        if (voiceOn) say(['speeding'], { chime: 'camera', valid: stillAhead });
       }
     }
     setNearAlert(closest ? { type: closest.rep.type, dist: closest.dist, limit: closest.rep.limit } : null);
@@ -1798,15 +1813,6 @@ function App() {
                 ))}
               </div>
             </div>
-            {KnAudio && (
-              <div className="kw-setting kw-route-audio">
-                <span><Volume2 size={19} /> دەنگ لە ئۆتۆمبێل</span>
-                <div className="kw-seg">{[['media', 'میدیا'], ['call', 'وەک پەیوەندی'], ['phone', 'مۆبایل']].map(([k, l]) => (
-                  <button key={k} className={audioRoute === k ? 'on' : ''} onClick={() => { setAudioRoute(k); setTimeout(() => say(['in_300', 'right'], { chime: 'default' }), 300); }}>{l}</button>
-                ))}</div>
-                <small className="kw-hint">{audioRoute === 'call' ? 'ئەگەر ئۆتۆمبێلەکە لەسەر ڕادیۆ بێت، دەنگەکە وەک پەیوەندی دێت و ڕادیۆکە دەبڕێت' : audioRoute === 'phone' ? 'دەنگ هەمیشە لە بڵندگۆی مۆبایلەکەوە دێت، تەنانەت بە بلوتوسیش' : 'ئاسایی: لە بلوتوس تەنها کاتێک دێت کە ئۆتۆمبێلەکە لەسەر میدیا/بلوتوس بێت'}</small>
-              </div>
-            )}
             <div className="kw-setting"><span><Route size={19} /> شێوازی گەشت</span>
               <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{m.label}</button>)}</div>
             </div>

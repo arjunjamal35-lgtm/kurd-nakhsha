@@ -213,14 +213,20 @@ function nativeUrls(keys, bell) {
   return out;
 }
 
-export function say(keys, { useTts = true, interrupt = false, chime: bell = null } = {}) {
+// { valid: () => bool } is checked right before the prompt plays: an alert that waited in the queue
+// is dropped if it no longer applies (e.g. the car already passed the camera)
+export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null } = {}) {
   if (interrupt) stopVoice();
   const gen = generation;
   const work = async () => {
     if (gen !== generation) return;
+    if (valid && !valid()) return;
     if (route !== 'media' && knAudio) {
-      const urls = nativeUrls(keys, bell);
-      if (urls) { try { await Promise.resolve(knAudio.play({ urls, route })); return; } catch { /* fall back to the normal player */ } }
+      // v45 'auto': Bluetooth connected (car on radio or music) -> sent as a call so it is always heard; no Bluetooth -> normal player on the phone
+      let r = route;
+      if (r === 'auto') { try { const i = await Promise.resolve(knAudio.info()); r = i && i.bluetooth === false ? 'media' : 'call'; } catch { r = 'call'; } }
+      const urls = r !== 'media' ? nativeUrls(keys, bell) : null;
+      if (urls) { try { await Promise.resolve(knAudio.play({ urls, route: r })); return; } catch { /* fall back to the normal player */ } }
     }
     if (bell) await chime(bell);
     if (gen !== generation) return;
