@@ -457,7 +457,7 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-lanes span { min-width: 30px; padding: 3px 4px; border-radius: 6px; text-align: center; font-size: 18px; line-height: 1.2; color: rgba(255,255,255,.35); border: 1px solid rgba(255,255,255,.18); }
 .kw-lanes span.on { color: #fff; border-color: #fff; background: rgba(255,255,255,.14); }
 .kw-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
-.kw-cats button { padding: 7px 11px; border-radius: 999px; background: #f1f5f9; font-size: 13px; font-weight: 700; }
+.kw-cats button { padding: 7px 11px; border-radius: 999px; background: var(--bg2); color: var(--text); font-size: 13px; font-weight: 700; }
 .kw-cats button.on { background: #0a6fe0; color: #fff; }
 .kw-along-row { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-bottom: 1px solid rgba(100,116,139,.15); }
 .kw-along-ic { font-size: 22px; }
