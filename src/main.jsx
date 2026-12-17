@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '42'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '43'; // shown as v1, v2, v3 … — add 1 on every update
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -670,6 +670,7 @@ function App() {
       onUserMove: () => handlersRef.current.onUserMove?.(),
       onLongPress: (p) => handlersRef.current.onLongPress?.(p),
       onRouteClick: (i) => handlersRef.current.onRouteClick?.(i),
+      onViewMove: (c) => handlersRef.current.onViewMove?.(c), // v43: was missing, so markers only showed near the GPS point
     });
     return () => { M.current?.destroy(); M.current = null; };
   }, []);
@@ -742,6 +743,20 @@ function App() {
   const gridKey = pos ? `${pos[0].toFixed(2)},${pos[1].toFixed(2)}` : '';
   const [viewAt, setViewAt] = useState(null); // centre of the map the user is looking at
   const viewKey = viewAt ? `${viewAt[0].toFixed(2)},${viewAt[1].toFixed(2)}` : '';
+  // v43: also around the place the map is showing (panned away, or no GPS fix yet, e.g. a fresh install of the Android app)
+  const osmViewAreas = useRef([]); // centres already loaded this session
+  useEffect(() => {
+    if (!osmOn || !viewAt) return;
+    const here = pos || null;
+    if (here && haversine(here, viewAt) < 8000) return; // the GPS effect above covers it
+    if (osmViewAreas.current.some((c) => haversine(c, viewAt) < 8000)) return;
+    const t = setTimeout(() => {
+      if (Date.now() - osmBusy.current < 45000) return; // busy: try again on the next map move
+      osmViewAreas.current = [...osmViewAreas.current.slice(-30), viewAt];
+      loadOsm(bboxAround(viewAt), osmHaz.at || viewAt);
+    }, 1200); // wait until the map stops moving
+    return () => clearTimeout(t);
+  }, [viewKey, osmOn]); // eslint-disable-line
   const visibleReports = useMemo(() => {
     const here = pos || DEFAULT_CENTER;
     const near = (r) => haversine(here, r.pos) < 15000 || (viewAt && haversine(viewAt, r.pos) < 15000) || r.id === focusId;

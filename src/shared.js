@@ -11,7 +11,12 @@ export async function initShared() {
     if (!cfg.apiKey || !cfg.projectId) return null;
     const [{ initializeApp }, fs] = await Promise.all([import('firebase/app'), import('firebase/firestore')]);
     const app = initializeApp(cfg);
-    api = { app, db: fs.getFirestore(app), fs, adminEmail: (cfg.adminEmail || '').toLowerCase() };
+    // v43: inside the Android app (WebView) use plain long polling for the live connection: the default
+    // streaming channel can stay silent in a WebView, and then shared reports never arrive
+    const native = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
+    let db;
+    try { db = native ? fs.initializeFirestore(app, { experimentalForceLongPolling: true }) : fs.getFirestore(app); } catch { db = fs.getFirestore(app); }
+    api = { app, db, fs, adminEmail: (cfg.adminEmail || '').toLowerCase() };
     return api;
   } catch { return null; }
 }
