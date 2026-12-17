@@ -46,7 +46,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '55'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '56'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 9; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav)
@@ -1124,6 +1124,8 @@ function App() {
     Promise.resolve(A.getInfo()).then((i) => setApkMine({ version: String(i?.version || '?'), build: +i?.build || 0 })).catch(() => setApkMine({ version: '?', build: 0 }));
   }, []);
   const [apkSkip, setApkSkip] = useStored('kw-apk-skip', 0);
+  // v56: a one-time "what's new" card about the offline map
+  const [newsSeen, setNewsSeen] = useStored('kw-news-seen', '');
   const apkOld = NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest && apkSkip !== apkNewest;
   // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
   const openApkDownload = () => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; };
@@ -2343,9 +2345,33 @@ function App() {
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
+      {newsSeen !== 'offline-1' && !nav && sheet === 'home' && (
+        <div className="kw-news-bg" onClick={() => setNewsSeen('offline-1')}>
+          <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="kw-news-badge">✨ نوێ</div>
+            <h3>ئێستا بێ ئینتەرنێتیش ڕێگات دەدۆزیتەوە</h3>
+            <p>نەخشەی هەموو عێراق یەک جار دابەزێنە، ئیتر لە هەر شوێنێک بیت، تەنانەت بێ ئینتەرنێت و بێ هێڵ، Kurd Nakhsha لەگەڵتە:</p>
+            <ul>
+              <li>🗺️ نەخشەی تەواوی عێراق و هەرێمی کوردستان</li>
+              <li>🧭 دۆزینەوەی ڕێگا و ڕێنمایی بە دەنگی کوردی</li>
+              <li>🔎 گەڕان بۆ شوێنەکان بە کوردی، عەرەبی و ئینگلیزی</li>
+              <li>💾 ڕێگا پاشەکەوتکراوەکانت هەمیشە ئامادەن</li>
+            </ul>
+            {NATIVE && !apkOld && <p className="kw-news-how">لە لیستەکەدا <b>«نەخشەی عێراق بۆ بێ ئینتەرنێت»</b> هەڵبژێرە. باشترە لەسەر وایفای دایبەزێنیت.</p>}
+            {NATIVE && apkOld && <p className="kw-news-how">بۆ ئەم بەشە، سەرەتا ئەپەکە نوێ بکەرەوە.</p>}
+            {!NATIVE && <p className="kw-news-how">ئەم بەشە لە ئەپی ئەندرۆیدی Kurd Nakhsha دایە.</p>}
+            <div className="kw-news-btns">
+              {NATIVE && !apkOld && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openMenu(); }}>دابەزاندنی نەخشە</button>}
+              {NATIVE && apkOld && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openApkDownload(); }}>نوێکردنەوەی ئەپ</button>}
+              {!NATIVE && <a className="kw-news-go" href="/download.html" onClick={() => setNewsSeen('offline-1')}>دابەزاندنی ئەپ</a>}
+              <button className="kw-news-later" onClick={() => setNewsSeen('offline-1')}>دواتر</button>
+            </div>
+          </div>
+        </div>
+      )}
       {apkOld && !nav && (
         <div className="kw-apkup" role="alert">
-          <span>📲 وەشانێکی نوێی ئەپەکە هاتووە</span>
+          <span>📲 وەشانی نوێ: نەخشەی بێ ئینتەرنێت</span>
           <button className="kw-apkup-go" onClick={openApkDownload}>نوێکردنەوە</button>
           <button className="kw-apkup-x" onClick={() => setApkSkip(apkNewest)} aria-label="داخستن"><X size={18} /></button>
         </div>

@@ -490,3 +490,16 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-offmap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .kw-offmap-actions .kw-offline-btn { flex: 1; min-width: 120px; }
 .kw-offmap-del { background: #fdecec !important; color: #c62828 !important; }
+
+/* v56: what's new card */
+.kw-news-bg { position: absolute; inset: 0; z-index: 1000; background: rgba(0,0,0,.55); display: grid; place-items: center; padding: 20px; animation: up .2s ease; }
+.kw-news { width: 100%; max-width: 400px; max-height: 85vh; overflow-y: auto; background: var(--bg); color: var(--text); border-radius: 22px; padding: 20px 18px 16px; box-shadow: var(--shadow); text-align: right; }
+.kw-news-badge { display: inline-block; background: #fbbf24; color: #1f1300; font-weight: 900; font-size: 13px; padding: 4px 10px; border-radius: 999px; }
+.kw-news h3 { margin: 10px 0 6px; font-size: 20px; line-height: 1.5; }
+.kw-news p { margin: 0 0 8px; font-size: 14.5px; line-height: 1.8; opacity: .9; }
+.kw-news ul { list-style: none; padding: 0; margin: 6px 0 10px; }
+.kw-news li { background: rgba(26,140,255,.1); border-radius: 12px; padding: 8px 10px; margin-bottom: 6px; font-size: 14.5px; }
+.kw-news-how { background: rgba(251,191,36,.12); border-radius: 12px; padding: 8px 10px; }
+.kw-news-btns { display: flex; gap: 8px; margin-top: 10px; }
+.kw-news-go { flex: 1; border: 0; border-radius: 14px; padding: 13px; background: #1a8cff; color: #fff; font: inherit; font-weight: 800; font-size: 16px; text-align: center; text-decoration: none; }
+.kw-news-later { border: 0; border-radius: 14px; padding: 13px 16px; background: rgba(127,127,127,.15); color: var(--text); font: inherit; font-weight: 700; }
