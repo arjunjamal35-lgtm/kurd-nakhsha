@@ -197,11 +197,31 @@ async function playKeys(keys, useTts) {
 // say(['in_300','right']) — plays clips one after another.
 // Prompts wait for the one that is already playing (nothing gets cut off),
 // unless { interrupt: true } is passed. { chime: 'camera' | 'bump' } plays a bell first.
+/* ---------- Android app: where the voice goes (car on radio = send it as a phone call) ---------- */
+let route = 'media', knAudio = null;
+export function setVoiceRoute(r, plugin) { route = r || 'media'; knAudio = plugin || null; }
+const CHIME_FILE = { camera: '/sounds/chime-camera.wav', bump: '/sounds/chime-bump.wav', default: '/sounds/chime-default.wav' };
+function nativeUrls(keys, bell) {
+  const out = [];
+  if (bell) out.push(new URL(CHIME_FILE[bell] || CHIME_FILE.default, location.origin).href);
+  for (const k of keys) {
+    if (local.has(k)) return null; // the user's own recording lives only in the browser: play it the normal way
+    const u = shipped.get(k);
+    if (!u) return null;
+    out.push(new URL(u, location.origin).href);
+  }
+  return out;
+}
+
 export function say(keys, { useTts = true, interrupt = false, chime: bell = null } = {}) {
   if (interrupt) stopVoice();
   const gen = generation;
   const work = async () => {
     if (gen !== generation) return;
+    if (route !== 'media' && knAudio) {
+      const urls = nativeUrls(keys, bell);
+      if (urls) { try { await Promise.resolve(knAudio.play({ urls, route })); return; } catch { /* fall back to the normal player */ } }
+    }
     if (bell) await chime(bell);
     if (gen !== generation) return;
     await playKeys(keys, useTts);

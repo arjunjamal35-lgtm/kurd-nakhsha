@@ -12,10 +12,10 @@ import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute } from './voice.js';
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.2'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.3'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -39,7 +39,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '39'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '40'; // shown as v1, v2, v3 … — add 1 on every update
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -153,10 +153,19 @@ const CAT_WORDS = {
   parking: /پارکینگ|وەستگە|موقف|parking/i,
 };
 
+// direct first; if that server is blocked, slow or busy, ask it through our own server (/api/geo)
+async function fetchJson(direct, viaUs, signal) {
+  try {
+    const r = await fetch(direct, { signal });
+    if (r.ok) return await r.json();
+  } catch (e) { if (e.name === 'AbortError') throw e; }
+  const r2 = await fetch(viaUs, { signal });
+  if (!r2.ok) throw new Error('search');
+  return r2.json();
+}
 async function photon(q, lat, lon, signal) {
-  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${lat}&lon=${lon}&bbox=${IRAQ_BBOX}`, { signal });
-  if (!r.ok) return [];
-  const d = await r.json();
+  const qs = `q=${encodeURIComponent(q)}&limit=10&lat=${lat}&lon=${lon}&bbox=${IRAQ_BBOX}`;
+  const d = await fetchJson(`https://photon.komoot.io/api/?${qs}`, `/api/geo?s=photon&${qs}`, signal);
   return (d.features || []).map((f) => {
     const p = f.properties || {};
     const sub = [p.street, p.district, p.city || p.county, p.state].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== p.name);
@@ -165,9 +174,8 @@ async function photon(q, lat, lon, signal) {
 }
 async function nominatim(q, lat, lon, signal) {
   const box = `${lon - 0.6},${lat + 0.6},${lon + 0.6},${lat - 0.6}`;
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&countrycodes=iq&namedetails=1&addressdetails=1&accept-language=ckb,ar,en&viewbox=${box}&q=${encodeURIComponent(q)}`, { signal });
-  if (!r.ok) return [];
-  const d = await r.json();
+  const qs = `format=jsonv2&limit=10&countrycodes=iq&namedetails=1&addressdetails=1&accept-language=ckb,ar,en&viewbox=${box}&q=${encodeURIComponent(q)}`;
+  const d = await fetchJson(`https://nominatim.openstreetmap.org/search?${qs}`, `/api/geo?s=nominatim&${qs}`, signal);
   return d.map((x) => {
     const n = x.namedetails || {}; const a = x.address || {};
     const name = n['name:ckb'] || n['name:ku-Arab'] || n.name || x.display_name.split(',')[0];
@@ -185,8 +193,8 @@ async function searchPlaces(q, near, signal) {
   // the same words in other scripts
   const variants = [q];
   if (hasArabicScript(q)) { const ar = toArabic(q); if (ar !== q) variants.push(ar); const la = toLatin(q); if (la.length > 2) variants.push(la); }
-  const jobs = [...variants.map((v) => photon(v, lat, lon, signal)), nominatim(q, lat, lon, signal)];
-  if (variants[1]) jobs.push(nominatim(variants[1], lat, lon, signal));
+  const jobs = variants.map((v) => photon(v, lat, lon, signal));
+  if (q.trim().length >= 3) jobs.push(nominatim(q, lat, lon, signal)); // Nominatim allows few requests: one per search
   // a kind of place ("دەرمانخانە", "صيدلية", "pharmacy"): nearest ones first
   const cat = CATEGORIES.find((c) => CAT_WORDS[c.id]?.test(q));
   if (cat) jobs.push(fetchNearby(cat, [lat, lon]).then((xs) => xs.slice(0, 12).map((x) => ({ ...x, isCat: true }))));
@@ -482,6 +490,10 @@ function App() {
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
   const [sat, setSat] = useStored('kw-sat', false); // aerial photo map
+  // Android app: where the voice plays — media (default), as a Bluetooth phone call (works when the car is on radio), or the phone speaker
+  const KnAudio = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnAudio') ? nativePlugin('KnAudio') : null), []); // only in app 1.3+
+  const [audioRoute, setAudioRoute] = useStored('kw-audio-route', 'media');
+  useEffect(() => { setVoiceRoute(KnAudio ? audioRoute : 'media', KnAudio); }, [audioRoute, KnAudio]);
   const [showAdded, setShowAdded] = useState(false); // admin: list of cameras/bumps/checkpoints people added
   const [vehicle, setVehicle] = useStored('kw-vehicle', 'sedan');
   useEffect(() => { if (!VEHICLES[vehicle]) setVehicle('sedan'); }, [vehicle]); // e.g. the removed pickup
@@ -975,9 +987,9 @@ function App() {
           .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
         setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
       }
-      catch (e) { if (e.name !== 'AbortError') flash('کێشەی ئینتەرنێت هەیە', 'err'); }
+      catch (e) { if (e.name !== 'AbortError') flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری گەڕان سەرقاڵە، چەند چرکەیەکی تر دووبارە هەوڵ بدەرەوە', 'err'); }
       finally { setSearching(false); }
-    }, 350);
+    }, 450);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [query, sheet]); // eslint-disable-line
 
@@ -1315,7 +1327,7 @@ function App() {
       const items = await fetchNearby(cat, at);
       setResults(items);
       if (!items.length) flash(`هیچ ${cat.label}یەک لە نزیکەوە نەدۆزرایەوە`, 'warn');
-    } catch { flash('کێشەی ئینتەرنێت هەیە', 'err'); }
+    } catch { flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری نەخشە سەرقاڵە، دووبارە هەوڵ بدەرەوە', 'err'); }
     setCatBusy(null);
   };
 
@@ -1724,6 +1736,15 @@ function App() {
                 ))}
               </div>
             </div>
+            {KnAudio && (
+              <div className="kw-setting kw-route-audio">
+                <span><Volume2 size={19} /> دەنگ لە ئۆتۆمبێل</span>
+                <div className="kw-seg">{[['media', 'میدیا'], ['call', 'وەک پەیوەندی'], ['phone', 'مۆبایل']].map(([k, l]) => (
+                  <button key={k} className={audioRoute === k ? 'on' : ''} onClick={() => { setAudioRoute(k); setTimeout(() => say(['in_300', 'right'], { chime: 'default' }), 300); }}>{l}</button>
+                ))}</div>
+                <small className="kw-hint">{audioRoute === 'call' ? 'ئەگەر ئۆتۆمبێلەکە لەسەر ڕادیۆ بێت، دەنگەکە وەک پەیوەندی دێت و ڕادیۆکە دەبڕێت' : audioRoute === 'phone' ? 'دەنگ هەمیشە لە بڵندگۆی مۆبایلەکەوە دێت، تەنانەت بە بلوتوسیش' : 'ئاسایی: لە بلوتوس تەنها کاتێک دێت کە ئۆتۆمبێلەکە لەسەر میدیا/بلوتوس بێت'}</small>
+              </div>
+            )}
             <div className="kw-setting"><span><Route size={19} /> شێوازی گەشت</span>
               <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{m.label}</button>)}</div>
             </div>
