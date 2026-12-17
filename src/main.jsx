@@ -5,7 +5,7 @@ import {
   Search, X, Menu, Volume2, VolumeX, LocateFixed, Navigation, House, Briefcase, Clock, MapPin, Flag,
   ArrowUp, CornerUpLeft, CornerUpRight, ArrowUpLeft, ArrowUpRight, Undo2, RotateCw, Car, Moon, Sun,
   Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft, Star, Box,
-  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
+  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers, Map,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
@@ -22,7 +22,7 @@ import { buildNavPlan, markSpoken } from './navplan.js';
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.8'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.8.0'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -2030,7 +2030,7 @@ function App() {
             {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className="kw-sign big">{shownLimit}</div>}
             {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + 5 : 120) ? 'over' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
             {!nav && <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>}
-            {!nav && <button className={`kw-round kw-3d-btn ${map3D ? 'on' : ''}`} onClick={() => { setMap3D((v) => !v); flash(map3D ? 'دیمەنی دوو ڕەهەندی' : 'دیمەنی 3D چالاک کرا'); }} aria-label="دیمەنی سێ ڕەهەندی"><Box size={21} /><small>3D</small></button>}
+            {!nav && <button className={`kw-round kw-3d-btn ${map3D ? 'on' : ''}`} onClick={() => { setMap3D((v) => !v); flash(map3D ? 'دیمەنی دوو ڕەهەندی' : 'دیمەنی 3D چالاک کرا'); }} aria-label="دیمەنی سێ ڕەهەندی"><Map size={21} /><small>3D</small></button>}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
           {(sheet === 'home' || sheet === 'nav') && (
