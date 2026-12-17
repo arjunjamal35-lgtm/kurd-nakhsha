@@ -112,8 +112,25 @@ export function loadVoice() {
         }
       }
     } catch { /* no shipped clips */ }
+    keepForOffline();
   })();
   return loaded;
+}
+
+// v51: keep every shipped clip and chime on the phone, so guidance speaks without internet too.
+// Only files that are not stored yet are fetched (the service worker stores what passes through it).
+let kept = false;
+async function keepForOffline() {
+  if (kept || navigator.onLine === false || typeof caches === 'undefined') return;
+  kept = true;
+  try {
+    const urls = [...shipped.values(), ...Object.values(CHIME_FILE)];
+    const missing = [];
+    for (const u of urls) { if (!(await caches.match(u))) missing.push(u); }
+    for (let i = 0; i < missing.length; i += 4) {
+      await Promise.all(missing.slice(i, i + 4).map((u) => fetch(u).then((r) => r.blob()).catch(() => {})));
+    }
+  } catch { kept = false; }
 }
 
 export function hasClip(key) { return local.has(key) || shipped.has(key); }
@@ -202,6 +219,7 @@ let route = 'media', knAudio = null;
 export function setVoiceRoute(r, plugin) { route = r || 'media'; knAudio = plugin || null; }
 const CHIME_FILE = { camera: '/sounds/chime-camera.wav', bump: '/sounds/chime-bump.wav', default: '/sounds/chime-default.wav' };
 function nativeUrls(keys, bell) {
+  if (navigator.onLine === false) return null; // v51: the old app's player downloads each clip
   const out = [];
   if (bell) out.push(new URL(CHIME_FILE[bell] || CHIME_FILE.default, location.origin).href);
   for (const k of keys) {
@@ -228,10 +246,24 @@ const blobB64 = (blob) => new Promise((res) => {
   r.onerror = () => res('');
   r.readAsDataURL(blob);
 });
+// v51: the Android player cannot reach the internet-less copy kept by the app, so the clip is handed over
+// as data (read through the service worker, which answers from the phone). Falls back to the address.
+async function fileItem(u) {
+  try {
+    const r = await fetch(u);
+    if (r.ok) {
+      const blob = await r.blob();
+      const b64 = await blobB64(blob);
+      const ext = (/\.([a-z0-9]+)$/i.exec(u)?.[1] || 'mp3').toLowerCase();
+      if (b64) return { b64, ext };
+    }
+  } catch { /* use the address */ }
+  return { url: new URL(u, location.origin).href };
+}
 async function nativeItems(keys, bell, useTts, ttsOk) {
   await loadVoice();
   const items = [];
-  if (bell) items.push({ url: new URL(CHIME_FILE[bell] || CHIME_FILE.default, location.origin).href });
+  if (bell) items.push(await fileItem(CHIME_FILE[bell] || CHIME_FILE.default));
   const DIST = /^(in_|then$)/;
   const action = keys.find((k) => !DIST.test(k));
   // same rule as the web player: never mix a recorded Kurdish part with a machine-read part
@@ -246,7 +278,7 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
       if (blob) { items.push({ b64: await blobB64(blob), ext: /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm' }); continue; }
     }
     const u = shipped.get(k);
-    if (u) items.push({ url: new URL(u, location.origin).href });
+    if (u) items.push(await fileItem(u));
   }
   return items.length ? items : null;
 }
