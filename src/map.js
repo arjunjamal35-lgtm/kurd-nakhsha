@@ -162,6 +162,8 @@ export function createMap(container, center, handlers) {
   return {
     map,
     getCenter: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
+    // the map point under a screen point (e.g. the red + while placing a report), whatever padding the map has
+    pointAt(x, y) { const r = map.getContainer().getBoundingClientRect(); const c = map.unproject([x - r.left, y - r.top]); return [c.lat, c.lng]; },
     setTheme(t) { theme = t; whenReady(() => { recolor(map, t); if (satOn) applySat(true); }); },
     // aerial photos under the street names (Esri World Imagery), so every alley and house can be seen
     setSatellite(on) { satOn = on; whenReady(() => applySat(on)); },

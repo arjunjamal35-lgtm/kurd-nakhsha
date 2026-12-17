@@ -299,7 +299,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .kw-wa-ic svg + svg { position: absolute; }
 
 /* ---------- v0.8.1: surveillance-camera marker ---------- */
-.kw-cam2 { position: relative; width: 46px; height: 56px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.35)); }
+.kw-cam2 { position: relative; width: 46px; height: 48px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.35)); }
 .kw-cam2-pin { position: absolute; left: 3px; top: 0; width: 40px; height: 40px; border-radius: 50% 50% 50% 4px; transform: rotate(-45deg); background: linear-gradient(135deg, #4c1d95, #7c3aed); border: 3px solid #fff; }
 .kw-cam2 > svg { position: absolute; left: 10px; top: 7px; }
 .kw-cam2-lim { position: absolute; right: -12px; top: -10px; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 3.5px solid #e11d2a; font-weight: 800; font-size: 11px; color: #111; display: grid; place-items: center; direction: ltr; }
@@ -408,7 +408,7 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-stats small { font-size: 10.5px; color: var(--muted, #8a94a6); white-space: nowrap; }
 
 /* ---------- v35: traffic marker + admin list ---------- */
-.kw-traf { position: relative; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff5a5a, #c81e1e 70%); border: 3px solid #fff; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(200,30,30,.55); margin-bottom: 6px; }
+.kw-traf { position: relative; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff5a5a, #c81e1e 70%); border: 3px solid #fff; display: grid; place-items: center; box-shadow: 0 4px 14px rgba(200,30,30,.55); margin-bottom: 11px; }
 .kw-traf::after { content: ''; position: absolute; bottom: -11px; left: 50%; transform: translateX(-50%); border: 7px solid transparent; border-top: 8px solid #fff; }
 .kw-traf-ring { position: absolute; inset: -8px; border-radius: 50%; border: 3px solid rgba(239,43,43,.7); animation: kwTrafPulse 1.8s ease-out infinite; }
 @keyframes kwTrafPulse { from { transform: scale(.8); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
@@ -471,3 +471,7 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-friend-card small { width: 100%; color: #64748b; font-size: 12px; order: 3; }
 .kw-friend { font-size: 26px; filter: drop-shadow(0 2px 4px rgba(0,0,0,.4)); }
 .kw-sos-row span { color: #dc2626; }
+
+/* v49: the tip of each pin's tail sits exactly on its place (anchor is the bottom of the pin box) */
+.kw-report-wrap { display: flow-root; } /* keeps the child margin inside the box */
+.kw-report-wrap > .kw-report:not(.kw-bump) { margin-bottom: 8px; }

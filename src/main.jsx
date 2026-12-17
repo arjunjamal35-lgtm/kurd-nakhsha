@@ -42,7 +42,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '48'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '49'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 6;
@@ -1439,7 +1439,12 @@ function App() {
     setSheet('pick'); setFollow(false);
     if (pos) M.current?.flyTo(pos, 17);
   };
-  const confirmPick = () => submitReport(reportType, reportSub, reportLimit, M.current?.getCenter());
+  const pickCross = useRef(null);
+  const confirmPick = () => {
+    const b = pickCross.current?.getBoundingClientRect();
+    const at = b && M.current?.pointAt ? M.current.pointAt(b.left + b.width / 2, b.top + b.height / 2) : M.current?.getCenter();
+    submitReport(reportType, reportSub, reportLimit, at);
+  };
 
   // ----- proximity alerts: chime + voice for what is AHEAD (with or without a route) -----
   // v45: warn earlier at speed (≈16 s before, 300–700 m), only for things in front of the car,
@@ -1865,7 +1870,7 @@ function App() {
 
       {sheet === 'pick' && (
         <>
-          <div className="kw-pick-cross"><span /></div>
+          <div className="kw-pick-cross" ref={pickCross}><span /></div>
           <div className="kw-pick-top">نەخشەکە بجوڵێنە تا خاچەکە بکەوێتە سەر شوێنی {reportType ? reportById[reportType].label : ''}</div>
           <div className="kw-navbar kw-pick-bar">
             <button className="kw-ghost" onClick={() => setSheet('report')}>پاشگەزبوونەوە</button>
