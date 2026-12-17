@@ -47,6 +47,14 @@ const filters = `
             </intent-filter>
 `;
 if (!x.includes('android:scheme="geo"')) x = x.replace(/(<activity[\s\S]*?)(\n\s*<\/activity>)/, `$1${filters}$2`);
+// v53: the routing engine (Valhalla) that works out routes on the phone from the downloaded roads of Iraq.
+// It says it needs Android 7 (API 24); the app still installs on older phones, where KnOffline does not use it.
+// KN_NO_ROUTING=1 (or --no-routing) builds the app without it: the workflow does that if the first build fails.
+const ROUTING = !process.argv.includes('--no-routing') && process.env.KN_NO_ROUTING !== '1';
+if (ROUTING) {
+  if (!x.includes('xmlns:tools=')) x = x.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ');
+  if (!x.includes('overrideLibrary')) x = x.replace(/(\s*)<application/, `$1<uses-sdk tools:overrideLibrary="com.valhalla.valhalla" />$1<application`);
+}
 writeFileSync(f, x);
 
 // v46: the app's version comes from one place, public/apk.json (the website reads the same file
@@ -68,23 +76,55 @@ if (process.env.KN_KEYSTORE_FILE) {
     }`);
   b = b.replace(/(buildTypes\s*\{\s*release\s*\{)/, '$1\n            signingConfig signingConfigs.release');
 }
+if (ROUTING && !b.includes('valhalla-mobile')) {
+  b += `
+// v53: offline routing engine (Valhalla, MIT licence) from Maven Central
+dependencies {
+    implementation 'io.github.rallista:valhalla-mobile:0.6.4'
+}
+android {
+    packaging {
+        jniLibs {
+            // only phones (ARM) need it: leave out the emulator copies (about 16 MB)
+            excludes += ['lib/x86/libvalhalla-wrapper.so', 'lib/x86_64/libvalhalla-wrapper.so']
+        }
+    }
+}
+// the library asks for compileSdk 36; this app builds with 34 and calls it only through reflection
+tasks.matching { it.name.startsWith('check') && it.name.endsWith('AarMetadata') }.configureEach { enabled = false }
+`;
+}
 writeFileSync(g, b);
-console.log('patched manifest + version');
+console.log('patched manifest + version', ROUTING ? '+ offline routing engine' : '(without the offline routing engine)');
 
 // our own small Android plugin: voice prompts as a Bluetooth phone call / on the phone speaker
 const javaDir = 'android/app/src/main/java/com/barzan/kurdnakhsha';
 copyFileSync('native/KnAudio.java', `${javaDir}/KnAudio.java`);
+// v52: the Iraq map saved on the phone for driving without internet
+copyFileSync('native/KnOffline.java', `${javaDir}/KnOffline.java`);
+// v54: spoken directions keep going with the screen locked (see native/KnNav.java)
+copyFileSync('native/KnNav.java', `${javaDir}/KnNav.java`);
 writeFileSync(`${javaDir}/MainActivity.java`, `package com.barzan.kurdnakhsha;
 
+import android.os.Build;
 import android.os.Bundle;
+import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(KnAudio.class);
+        registerPlugin(KnOffline.class);
+        registerPlugin(KnNav.class);
         super.onCreate(savedInstanceState);
+        // v54: ask Android to keep the map page running when the screen is off (it may still slow it down)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                getBridge().getWebView().setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
+        } catch (Throwable ignored) { }
     }
 }
 `);
-console.log('added KnAudio plugin', existsSync(`${javaDir}/KnAudio.java`));
+console.log('added KnAudio + KnOffline + KnNav plugins', existsSync(`${javaDir}/KnAudio.java`), existsSync(`${javaDir}/KnOffline.java`), existsSync(`${javaDir}/KnNav.java`));

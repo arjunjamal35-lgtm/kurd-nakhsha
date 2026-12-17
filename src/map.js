@@ -2,8 +2,10 @@
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { vehicleSvg } from './vehicles.js';
+import { offlineStyleUrl } from './offline.js';
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+export const ROUTE_TILE_MAX = 3000; // v52: OpenFreeMap's limit for one offline download (was 5,000)
 // our own Kurdish-aware shaping (public/rtl-kurdish.js): keeps Sorani words joined on the map
 const RTL_PLUGIN = `${typeof location !== 'undefined' ? location.origin : ''}/rtl-kurdish.js`;
 
@@ -100,7 +102,8 @@ function recolor(map, theme) {
 /* ---------- the map object ---------- */
 export function createMap(container, center, handlers) {
   const map = new maplibregl.Map({
-    container, style: STYLE, center: ll(center), zoom: 13, maxPitch: 65,
+    // v52: inside the Android app, once the map of Iraq is on the phone, the style comes through it (works without internet)
+    container, style: offlineStyleUrl(maplibregl) || STYLE, center: ll(center), zoom: 13, maxPitch: 65,
     attributionControl: false, fadeDuration: 150,
   });
   applySat = makeApplySat(map);
@@ -292,14 +295,16 @@ export function createMap(container, center, handlers) {
         const parts = Math.max(1, Math.ceil(d / 250));
         for (let k = 1; k <= parts; k++) pts.push([a[0] + ((b[0] - a[0]) * k) / parts, a[1] + ((b[1] - a[1]) * k) / parts]);
       }
-      for (let z = zMin; z <= zMax; z++) {
-        const pad = z >= 12 ? 1 : 0; // close zooms: also the pieces on both sides of the road
+      // v52: OpenFreeMap allows at most 3,000 pieces in one download. The pieces right on the road come
+      // first (every zoom), then the ones on both sides of the road at close zooms, as many as fit.
+      for (let z = zMin; z <= zMax; z++) for (const [la, ln] of pts) { const [x, y] = tileOf(la, ln, z); keys.add(`${z}/${x}/${y}`); }
+      for (let z = Math.max(12, zMin); z <= zMax; z++) {
         for (const [la, ln] of pts) {
           const [x, y] = tileOf(la, ln, z);
-          for (let dx = -pad; dx <= pad; dx++) for (let dy = -pad; dy <= pad; dy++) keys.add(`${z}/${x + dx}/${y + dy}`);
+          for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) keys.add(`${z}/${x + dx}/${y + dy}`);
         }
       }
-      return [...keys].slice(0, 5000).map((k) => { const [z, x, y] = k.split('/'); return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
+      return [...keys].slice(0, ROUTE_TILE_MAX).map((k) => { const [z, x, y] = k.split('/'); return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
     },
     destroy() { map.remove(); },
   };

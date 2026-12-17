@@ -1,7 +1,7 @@
 {
   "name": "kurd-nakhsha",
   "private": true,
-  "version": "51.0.0",
+  "version": "54.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -14,7 +14,8 @@
     "maplibre-gl": "4.7.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "firebase": "11.10.0"
+    "firebase": "11.10.0",
+    "pmtiles": "4.5.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",

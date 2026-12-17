@@ -68,7 +68,10 @@ public class KnAudio extends Plugin {
     private boolean active = false;
     private int baseMode = AudioManager.MODE_NORMAL;
     private boolean baseSpeaker = false;
-    private PluginCall current;
+    // what the prompt now playing belongs to: a PluginCall from the web page, or a NativeJob from KnNav (v54)
+    private Object current;
+    /** v54: a prompt that KnNav plays while the app is in the background; done runs when it ends or is cut off. */
+    static final class NativeJob { final Runnable done; NativeJob(Runnable done) { this.done = done; } }
     private AudioFocusRequest focus;
 
     // ---- Android's own voice, used for text there is no recording for ----
@@ -133,7 +136,11 @@ public class KnAudio extends Plugin {
             } catch (Exception ignored) { }
             active = false;
         }
-        if (current != null) { PluginCall c = current; current = null; c.resolve(); }
+        if (current != null) {
+            Object c = current; current = null;
+            if (c instanceof PluginCall) ((PluginCall) c).resolve();
+            else if (c instanceof NativeJob && ((NativeJob) c).done != null) { try { ((NativeJob) c).done.run(); } catch (Exception ignored) { } }
+        }
     }
 
     @PluginMethod
@@ -163,7 +170,24 @@ public class KnAudio extends Plugin {
             return;
         }
         if (list.isEmpty()) { call.resolve(); return; }
+        start(list, asked, call);
+    }
 
+    /** v54: true while a prompt is playing (KnNav waits for it before the next one). */
+    boolean busy() { return current != null; }
+
+    /**
+     * v54: play a prompt from the Android side (KnNav), without the web page. Each item is
+     * {"url", file path or address} or {"text", words for Android's own voice}. done runs once at the end.
+     */
+    void playNative(final List<Object[]> list, final String asked, final Runnable done) {
+        if (list == null || list.isEmpty()) { if (done != null) main.post(done); return; }
+        String r = asked;
+        if ("auto".equals(r)) r = bluetoothConnected(am()) ? "call" : "media";
+        start(list, r, new NativeJob(done));
+    }
+
+    private void start(final List<Object[]> list, final String asked, final Object call) {
         main.post(() -> {
             finish(); // a previous prompt still going: end it cleanly first
             current = call;
@@ -200,7 +224,7 @@ public class KnAudio extends Plugin {
                 }
                 // never leave the phone stuck in "call" mode, whatever happens
                 long total = wait + 15000L * list.size();
-                main.postDelayed(this::finish, total);
+                main.postDelayed(() -> { if (current == call) finish(); }, total);
                 main.postDelayed(() -> playNext(list, 0, route, call), wait);
             } catch (Exception e) {
                 finish();
@@ -208,9 +232,9 @@ public class KnAudio extends Plugin {
         });
     }
 
-    private void playNext(final List<Object[]> list, final int i, final String route, final PluginCall call) {
+    private void playNext(final List<Object[]> list, final int i, final String route, final Object call) {
         if (call != current) return; // replaced by a newer prompt
-        if (i >= list.size()) { main.postDelayed(this::finish, 300); return; }
+        if (i >= list.size()) { main.postDelayed(() -> { if (current == call) finish(); }, 300); return; }
         final int usage = "media".equals(route) ? AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE : AudioAttributes.USAGE_VOICE_COMMUNICATION;
         if ("text".equals(list.get(i)[0])) {
             if (tts == null || ttsLang.isEmpty()) { playNext(list, i + 1, route, call); return; }

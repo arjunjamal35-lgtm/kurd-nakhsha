@@ -27,8 +27,6 @@ jobs:
           distribution: temurin
           java-version: 17
       - run: npm install
-      - run: npx cap add android
-      - run: npx capacitor-assets generate --android --iconBackgroundColor '#000914' --iconBackgroundColorDark '#000914' --splashBackgroundColor '#000914' --splashBackgroundColorDark '#000914'
       - name: Signing key
         env:
           KN_KEYSTORE: ${{ secrets.KN_KEYSTORE }}
@@ -36,11 +34,27 @@ jobs:
           if [ -z "$KN_KEYSTORE" ]; then echo "::error::KN_KEYSTORE secret is missing"; exit 1; fi
           echo "$KN_KEYSTORE" | base64 -d > $RUNNER_TEMP/kn.jks
           echo "KN_KEYSTORE_FILE=$RUNNER_TEMP/kn.jks" >> $GITHUB_ENV
-      - run: node patch-android.mjs
-      - run: npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      # v53: first with the offline routing engine; if that build fails, the same app without it
+      # (the map and the search still work offline then, only directions need internet)
+      - name: Build APK
         env:
           KN_KEY_PASS: ${{ secrets.KN_KEY_PASS }}
+        run: |
+          build() {
+            rm -rf android &&
+            npx cap add android &&
+            npx capacitor-assets generate --android --iconBackgroundColor '#000914' --iconBackgroundColorDark '#000914' --splashBackgroundColor '#000914' --splashBackgroundColorDark '#000914' &&
+            node patch-android.mjs "$@" &&
+            npx cap sync android &&
+            (cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon)
+          }
+          if build; then
+            echo "KN_ROUTING=with offline directions" >> $GITHUB_ENV
+          else
+            echo "::warning::The build with the offline routing engine failed, building without it"
+            build --no-routing
+            echo "KN_ROUTING=without offline directions" >> $GITHUB_ENV
+          fi
       - run: mkdir -p ../out && cp android/app/build/outputs/apk/release/app-release.apk ../out/Kurd-Nakhsha.apk
       # v46: the file that lets links to the site open straight in the app (copy it to public/.well-known/)
       - name: assetlinks.json
@@ -53,7 +67,11 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-${{ github.run_number }}
-          name: Kurd Nakhsha (build ${{ github.run_number }})
+          make_latest: true # v54: the site's download button gives the newest "latest" release
+          name: Kurd Nakhsha (build ${{ github.run_number }}, ${{ env.KN_ROUTING }})
           files: |
             out/Kurd-Nakhsha.apk
             out/assetlinks.json
+      - name: Download address
+        run: |
+          echo "The website's download button gives this file (public repository): ${{ github.server_url }}/${{ github.repository }}/releases/latest/download/Kurd-Nakhsha.apk" >> $GITHUB_STEP_SUMMARY

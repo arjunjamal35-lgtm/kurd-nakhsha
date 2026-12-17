@@ -282,6 +282,34 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
   }
   return items.length ? items : null;
 }
+// v54: the Android side of the app (KnNav) speaks the trip itself while the screen is locked.
+// nativeShape: what one prompt becomes there — the recorded clips by name, or Android's own voice for
+// the words when the action is not recorded (same rule as above: never half recorded, half machine).
+export function nativeShape(keys) {
+  const DIST = /^(in_|then$)/;
+  const action = keys.find((k) => !DIST.test(k));
+  if (action && !hasClip(action)) return { text: keys.map((k) => TEXT[k]).filter(Boolean).join('، ') };
+  return { keys: keys.filter(hasClip) };
+}
+// nativeClips: the sound files themselves, handed over once per route as data, so KnNav can play them
+// without internet and without the page. Bells are named "chime:camera", "chime:bump", "chime:default".
+export async function nativeClips(keys, withChimes = true) {
+  await loadVoice();
+  const clips = {};
+  for (const k of new Set(keys)) {
+    if (!hasClip(k)) continue;
+    if (local.has(k)) {
+      const blob = await getClipBlob(k).catch(() => null);
+      if (blob) { clips[k] = { b64: await blobB64(blob), ext: /mp4|m4a|aac/.test(blob.type) ? 'm4a' : /ogg/.test(blob.type) ? 'ogg' : /wav/.test(blob.type) ? 'wav' : 'webm' }; continue; }
+    }
+    const u = shipped.get(k);
+    if (u) clips[k] = await fileItem(u);
+  }
+  if (withChimes) for (const b of Object.keys(CHIME_FILE)) clips[`chime:${b}`] = await fileItem(CHIME_FILE[b]);
+  return clips;
+}
+export const voiceRouteNow = () => route;
+
 // { valid: () => bool } is checked right before the prompt plays: an alert that waited in the queue
 // is dropped if it no longer applies (e.g. the car already passed the camera)
 export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null } = {}) {

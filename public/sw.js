@@ -1,4 +1,4 @@
-// Kurd Nakhsha service worker (v46): makes the app open and keep working without internet.
+// Kurd Nakhsha service worker (v46, v52): makes the app open and keep working without internet.
 // - pages: always fresh from the internet, the last copy is used when there is no internet
 // - built files, icons, sounds and voice clips: kept on the phone
 // - map tiles (OpenFreeMap): the ones you have seen, plus "save the map for this route", kept on the phone
@@ -8,6 +8,9 @@ const TILES = 'kn-tiles-v1';
 const KEEP = [STATIC, DATA, TILES];
 const MAX_TILES = 6000;
 const MAX_STATIC = 400;
+const MAX_PREFETCH = 3000; // v52: was 5,000; OpenFreeMap allows 3,000 per download
+const MAX_BYTES = 48 * 1024 * 1024; // and 50 MB per download
+const PARALLEL = 4; // and at most 4 at the same time
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();
@@ -85,19 +88,26 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('message', (e) => {
   const d = e.data || {};
   if (d.type !== 'prefetch-tiles' || !Array.isArray(d.urls)) return;
-  const urls = d.urls.filter((u) => typeof u === 'string' && u.startsWith('https://tiles.openfreemap.org/')).slice(0, 5000);
+  // v52: OpenFreeMap's rules for one offline download: at most 3,000 pieces, 50 MB and 4 at a time
+  const urls = d.urls.filter((u) => typeof u === 'string' && u.startsWith('https://tiles.openfreemap.org/')).slice(0, MAX_PREFETCH);
   const src = e.source;
   e.waitUntil((async () => {
     const c = await caches.open(TILES);
-    let done = 0, failed = 0;
-    for (let i = 0; i < urls.length; i += 6) {
-      await Promise.all(urls.slice(i, i + 6).map(async (u) => {
-        try { if (!(await c.match(u))) { const r = await fetch(u); if (r.ok) await c.put(u, r); else failed++; } } catch { failed++; }
+    let done = 0, failed = 0, bytes = 0, full = false;
+    for (let i = 0; i < urls.length && !full; i += PARALLEL) {
+      await Promise.all(urls.slice(i, i + PARALLEL).map(async (u) => {
+        try {
+          if (!(await c.match(u))) {
+            const r = await fetch(u);
+            if (r.ok) { bytes += (await r.clone().blob()).size; await c.put(u, r); } else failed++;
+          }
+        } catch { failed++; }
         done++;
       }));
+      if (bytes >= MAX_BYTES) full = true; // stop before 50 MB; the pieces nearest the road came first
       if (src && (i % 60 === 0 || done === urls.length)) src.postMessage({ type: 'prefetch-progress', done, total: urls.length, failed });
     }
-    src?.postMessage({ type: 'prefetch-progress', done: urls.length, total: urls.length, failed, finished: true });
+    src?.postMessage({ type: 'prefetch-progress', done: urls.length, total: urls.length, failed, finished: true, full });
     trim(TILES, Math.max(MAX_TILES, urls.length + 1000));
   })());
 });

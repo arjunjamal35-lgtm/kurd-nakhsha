@@ -53,40 +53,84 @@ function clean(d) {
 // 1) short-lived reports (traffic, police ...): only those that end within the next two days
 // 2) cameras, bumps and checkpoints: also kept on the phone, so they show at once and without internet
 const PERM_KEY = 'kw-cloud-perm';
+// v53 (Android app): the short-lived reports are kept on the phone too, so the last ones seen still show without internet
+const TEMP_KEY = 'kw-cloud-temp';
+const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
+// v53 (Android app): reports made with no internet wait on the phone and are sent when it comes back
+const OUTBOX = 'kw-outbox';
+const readList = (k) => { try { const c = JSON.parse(localStorage.getItem(k)); return Array.isArray(c?.items) ? c.items : []; } catch { return []; } };
+const writeList = (k, items) => { try { localStorage.setItem(k, JSON.stringify({ at: Date.now(), items })); } catch { /* storage full */ } };
+const outboxItems = () => readList(OUTBOX).filter((x) => x.end > Date.now());
+let outboxChanged = () => {};
 export function watchReports(onData, onError) {
   if (!api) return () => {};
   const { db, fs } = api;
-  let temp = [], perm = [];
-  try { const c = JSON.parse(localStorage.getItem(PERM_KEY)); if (Array.isArray(c?.items)) perm = c.items; } catch { /* start fresh */ }
-  const emit = () => onData([...temp, ...perm]);
+  let temp = NATIVE ? readList(TEMP_KEY).filter((r) => r.expiresAt > Date.now()) : [], perm = readList(PERM_KEY);
+  const waiting = () => outboxItems().map((x) => ({ id: `o${x.t}`, type: x.type, sub: x.sub, ...(x.limit ? { limit: x.limit } : {}), pos: [x.lat, x.lng], t: x.t, expiresAt: x.end, up: 0, down: 0, source: 'outbox' }));
+  const emit = () => onData([...temp.filter((r) => !r.expiresAt || r.expiresAt > Date.now()), ...perm, ...waiting()]);
+  outboxChanged = emit;
   let stopTemp = () => {}, stopPerm = () => {};
   const start = () => {
     stopTemp(); stopPerm();
     const now = Date.now();
     const q1 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>', now), fs.where('expiresAt', '<', now + TWO_DAYS), fs.limit(3000));
-    stopTemp = fs.onSnapshot(q1, (snap) => { temp = snap.docs.map(clean).filter(Boolean); emit(); }, (e) => onError?.(e));
+    stopTemp = fs.onSnapshot(q1, (snap) => {
+      // v53: an empty answer from the phone's own cache (no internet yet) must not wipe what was seen before
+      if (snap.metadata?.fromCache && snap.empty) return;
+      temp = snap.docs.map(clean).filter(Boolean); emit();
+      if (NATIVE) writeList(TEMP_KEY, temp);
+    }, (e) => onError?.(e));
     const q2 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>=', now + TWO_DAYS), fs.limit(5000));
     stopPerm = fs.onSnapshot(q2, (snap) => {
+      if (snap.metadata?.fromCache && snap.empty) return; // v53: keep the cameras kept on the phone
       perm = snap.docs.map(clean).filter((r) => r && LONG.includes(r.type));
       emit();
-      try { localStorage.setItem(PERM_KEY, JSON.stringify({ at: Date.now(), items: perm })); } catch { /* storage full */ }
+      writeList(PERM_KEY, perm);
     }, () => {});
   };
-  if (perm.length) emit();
+  if (perm.length || temp.length || outboxItems().length) emit();
   start();
+  flushOutbox();
+  const back = () => flushOutbox();
+  window.addEventListener('online', back);
   const again = setInterval(start, 6 * 3600e3); // the "next two days" window moves with time
-  return () => { clearInterval(again); stopTemp(); stopPerm(); };
+  return () => { clearInterval(again); stopTemp(); stopPerm(); window.removeEventListener('online', back); outboxChanged = () => {}; };
 }
 export function forgetCloudItem(fid) {
   try { const c = JSON.parse(localStorage.getItem(PERM_KEY)); if (c?.items) { c.items = c.items.filter((r) => r.fid !== fid); localStorage.setItem(PERM_KEY, JSON.stringify(c)); } } catch { /* ignore */ }
 }
 
+function reportDoc(fs, { type, sub, limit, lat, lng, end }) {
+  const doc = { type, sub: sub || '', lat, lng, createdAt: fs.serverTimestamp(), expiresAt: end, ttlAt: fs.Timestamp.fromMillis(end), up: 0, down: 0 };
+  if (limit) doc.limit = limit;
+  return doc;
+}
 export async function addReport({ type, sub, limit, pos, ttlMs }) {
   const { db, fs } = api;
-  const end = Math.round(Date.now() + ttlMs);
-  const doc = { type, sub: sub || '', lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), createdAt: fs.serverTimestamp(), expiresAt: end, ttlAt: fs.Timestamp.fromMillis(end), up: 0, down: 0 };
-  if (limit) doc.limit = limit;
-  await fs.addDoc(fs.collection(db, 'reports'), doc);
+  const x = { type, sub: sub || '', limit: limit || 0, lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), end: Math.round(Date.now() + ttlMs), t: Date.now() };
+  // v53 (Android app): no internet: keep it on the phone and send it when the internet is back
+  if (NATIVE && navigator.onLine === false) {
+    writeList(OUTBOX, [...outboxItems(), x].slice(-50));
+    outboxChanged();
+    return { queued: true };
+  }
+  await fs.addDoc(fs.collection(db, 'reports'), reportDoc(fs, x));
+  return { queued: false };
+}
+let flushing = false;
+async function flushOutbox() {
+  if (!api || flushing || navigator.onLine === false) return;
+  const list = outboxItems();
+  if (!list.length) { if (readList(OUTBOX).length) writeList(OUTBOX, []); return; }
+  flushing = true;
+  const { db, fs } = api;
+  try {
+    for (const x of list) {
+      await fs.addDoc(fs.collection(db, 'reports'), reportDoc(fs, x));
+      writeList(OUTBOX, outboxItems().filter((y) => y.t !== x.t)); // sent: take it off the list at once
+      outboxChanged();
+    }
+  } catch { /* still no connection: try again next time */ } finally { flushing = false; }
 }
 
 // one vote per phone for each report

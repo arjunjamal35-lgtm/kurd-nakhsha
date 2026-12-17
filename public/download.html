@@ -53,7 +53,7 @@
 
   <div class="android">
     <a class="btn" id="dl" href="/Kurd-Nakhsha.apk" download>⬇️ دابەزاندن بۆ ئەندرۆید</a>
-    <p class="small">بە بێبەرامبەر · نزیکەی ٨ مێگابایت</p>
+    <p class="small" id="ver">بە بێبەرامبەر</p>
   </div>
 
   <div class="ios" id="iphone">
@@ -99,6 +99,17 @@
   var isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\//.test(ua)) document.body.classList.add('inapp');
   if (isIOS || location.hash === '#iphone') show(true); // iPhone visitors see the iPhone steps first
+  // v54: the download button gives the newest app built on GitHub (the "latest" release), found from the
+  // address in public/offline-map.json (or "url" in public/apk.json). With neither, the copy on this site.
+  var GH = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases\//;
+  function getJson(u) { return fetch(u, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); }
+  Promise.all([getJson('/apk.json'), getJson('/offline-map.json')]).then(function (x) {
+    var a = x[0] || {}, m = x[1] || {}, url = '';
+    if (typeof a.url === 'string' && GH.test(a.url) && /\.apk$/.test(a.url)) url = a.url;
+    else if (typeof m.base === 'string' && GH.test(m.base)) url = m.base.replace(/\/releases\/.*$/, '/releases/latest/download/Kurd-Nakhsha.apk');
+    if (url) document.getElementById('dl').href = url;
+    if (a.version) document.getElementById('ver').textContent = 'بە بێبەرامبەر · وەشانی ' + String(a.version).replace(/[^0-9.]/g, '');
+  });
 </script>
 </body>
 </html>

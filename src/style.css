@@ -480,3 +480,13 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-saved-open { margin-top: 10px; }
 .kw-saved-open.alert { background: #fff4e5; color: #b45309; }
 .kw-full-title { font-size: 17px; color: var(--text); }
+
+/* v52: offline map of Iraq (Android app menu) */
+.kw-offmap .kw-added-head > span { display: flex; align-items: center; gap: 10px; font-weight: 700; } .kw-offmap .kw-added-head svg { color: var(--blue); }
+.kw-offmap-body { width: 100%; padding: 6px 2px 2px; }
+.kw-offmap-body p { margin: 4px 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.kw-offmap-bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; margin: 6px 0; }
+.kw-offmap-bar i { display: block; height: 100%; background: var(--blue); transition: width .4s; }
+.kw-offmap-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.kw-offmap-actions .kw-offline-btn { flex: 1; min-width: 120px; }
+.kw-offmap-del { background: #fdecec !important; color: #c62828 !important; }
