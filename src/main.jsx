@@ -42,7 +42,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '49'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '50'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 6;
@@ -1251,8 +1251,8 @@ function App() {
   };
   useEffect(() => { setRouteIdx(0); }, [mode]);
 
-  const startNav = (withDemo = false) => {
-    const route = routes[routeIdx]; if (!route) return;
+  const startNav = (withDemo = false, given = null) => {
+    const route = given || routes[routeIdx]; if (!route) return;
     spoken.current = {}; alerted.current = {}; passTrack.current = {};
     setNav({ route, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0, startedAt: Date.now() });
     setFollow(true); setSheet('nav'); setDemo(withDemo);
@@ -1704,8 +1704,28 @@ function App() {
     navigator.serviceWorker.addEventListener('message', on);
     return () => navigator.serviceWorker.removeEventListener('message', on);
   }, []);
+  /* v50: the route itself is kept too, so it can be opened later without internet */
+  const [savedRoutes, setSavedRoutes] = useStored('kw-saved-routes', []);
+  const [online, setOnline] = useState(() => navigator.onLine !== false);
+  useEffect(() => {
+    const up = () => setOnline(true), down = () => setOnline(false);
+    window.addEventListener('online', up); window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
+  const keepRoute = (route) => {
+    const dest = route.coords[route.coords.length - 1];
+    const name = place?.name && place.name !== '…' ? place.name : 'شوێنی مەبەست';
+    const item = { id: Date.now(), name, dest, at: Date.now(), route };
+    setSavedRoutes((list) => [item, ...(list || []).filter((x) => !(x.name === name && haversine(x.dest, dest) < 50))].slice(0, 6));
+  };
+  const openSaved = (x) => {
+    setPlace({ name: x.name, address: '', pos: x.dest });
+    startNav(false, x.route);
+  };
+  const removeSaved = (id) => setSavedRoutes((list) => (list || []).filter((x) => x.id !== id));
   const saveRouteMap = async (route) => {
     if (!route) return;
+    keepRoute(route);
     const sw = (await navigator.serviceWorker?.ready.catch(() => null))?.active;
     if (!sw) { flash('ئەم مۆبایلە ڕێگە نادات — لە Chrome ی نوێ بیکەرەوە', 'warn'); return; }
     const urls = M.current?.routeTileUrls(route.coords) || [];
@@ -1759,6 +1779,7 @@ function App() {
       case 'pick': setSheet('report'); return true;
       case 'menu': closeMenu(); return true;
       case 'voice': setSheet('menu'); return true;
+      case 'saved': setSheet('home'); return true;
       case 'arrived': stopNav(); return true;
       case 'nav': flash('بۆ وەستاندنی ڕێنیشاندان دوگمەی ✕ دابگرە', 'warn'); return true;
       default:
@@ -1859,7 +1880,7 @@ function App() {
         </div>
       )}
       {offline && !offline.finished && <div className="kw-offline-toast">پاشەکەوتکردنی نەخشە… {Math.round((offline.done / Math.max(1, offline.total)) * 100)}٪</div>}
-      {offline?.finished && <div className="kw-offline-toast done" onClick={() => setOffline(null)}>{offline.failed > offline.total / 3 ? 'هەندێک لە نەخشەکە پاشەکەوت نەکرا — ئینتەرنێت بپشکنە' : 'نەخشەی ئەم ڕێگایە پاشەکەوت کرا ✓'}</div>}
+      {offline?.finished && <div className="kw-offline-toast done" onClick={() => setOffline(null)}>{offline.failed > offline.total / 3 ? 'هەندێک لە نەخشەکە پاشەکەوت نەکرا — ئینتەرنێت بپشکنە' : 'پاشەکەوت کرا ✓ — لە «ڕێگا پاشەکەوتکراوەکان» دەیدۆزیتەوە'}</div>}
       {nearAlert && (sheet === 'home' || sheet === 'nav') && (
         <div className={`kw-near ${nav ? 'in-nav' : ''}`} style={{ '--c': reportById[nearAlert.type]?.color }}>
           <span className="kw-near-ic" dangerouslySetInnerHTML={{ __html: reportById[nearAlert.type]?.glyph || '⚠️' }} />
@@ -1909,6 +1930,11 @@ function App() {
             <Shortcut icon={House} label="ماڵ" place={places.home} onGo={(p) => planRoute({ ...p, name: 'ماڵ' })} onSet={() => { setSavingFor('home'); setSheet('search'); }} />
             <Shortcut icon={Briefcase} label="کار" place={places.work} onGo={(p) => planRoute({ ...p, name: 'کار' })} onSet={() => { setSavingFor('work'); setSheet('search'); }} />
           </div>}
+          {savedRoutes.length > 0 && (
+            <button className={`kw-offline-btn kw-saved-open ${online ? '' : 'alert'}`} onClick={() => setSheet('saved')}>
+              <Download size={16} /> {online ? `ڕێگا پاشەکەوتکراوەکان (${savedRoutes.length})` : `ئینتەرنێت نییە — ڕێگا پاشەکەوتکراوەکانت لێرەن (${savedRoutes.length})`}
+            </button>
+          )}
           {homeMode === 'open' && recents.slice(0, 6).map((r, i) => (
             <div key={i} className="kw-row kw-row-del">
               <button className="kw-row-main" onClick={() => planRoute(r)}>
@@ -1921,6 +1947,28 @@ function App() {
           ))}
           {homeMode === 'normal' && recents.length > 0 && <button className="kw-link" onClick={() => setHomeMode('open')}>شوێنە دواییەکان ({recents.length})</button>}
           {homeMode !== 'mini' && recents.length === 0 && <p className="kw-hint">بۆ دیاریکردنی شوێن، پەنجە لەسەر نەخشە ڕابگرە.</p>}
+        </div>
+      )}
+
+      {sheet === 'saved' && (
+        <div className="kw-full">
+          <div className="kw-full-head">
+            <button className="kw-icon" onClick={() => setSheet('home')} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
+            <b className="kw-full-title">ڕێگا پاشەکەوتکراوەکان</b>
+          </div>
+          <div className="kw-full-body">
+            <p className="kw-hint">ئەم ڕێگایانە بەبێ ئینتەرنێتیش کار دەکەن. ئەگەر لە ڕێگاکە لابدەیت، ڕێگای نوێ پێویستی بە ئینتەرنێتە.</p>
+            {savedRoutes.length === 0 && <p className="kw-hint">هێشتا هیچ ڕێگایەکت پاشەکەوت نەکردووە.</p>}
+            {savedRoutes.map((x) => (
+              <div key={x.id} className="kw-row kw-row-del">
+                <button className="kw-row-main" onClick={() => openSaved(x)}>
+                  <span className="kw-row-ic"><Navigation size={18} /></span>
+                  <span className="kw-row-txt"><b>{x.name}</b><small>{fmtDist(x.route.distance)} · {new Date(x.at).toLocaleDateString('en-GB')}</small></span>
+                </button>
+                <button className="kw-row-x" onClick={() => removeSaved(x.id)} aria-label="سڕینەوە"><Trash2 size={18} /></button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -2117,6 +2165,7 @@ function App() {
             {nav && (
               <button className="kw-setting" onClick={() => { closeMenu(); saveRouteMap(nav.route); }}><span><Download size={19} /> نەخشەی بێ ئینتەرنێت</span><small>ئەم ڕێگایە پاشەکەوت بکە</small></button>
             )}
+            <button className="kw-setting" onClick={() => setSheet('saved')}><span><Download size={19} /> ڕێگا پاشەکەوتکراوەکان</span><small>{savedRoutes.length ? `${savedRoutes.length} ڕێگا` : 'هیچ نییە'}</small></button>
             <button className="kw-setting" onClick={() => setSheet('voice')}><span><AudioLines size={19} /> دەنگی کوردی</span><small>{voiceInfo.ready}/{voiceInfo.total} ئامادەیە</small></button>
             <button className="kw-setting" onClick={() => setVoiceOn(!voiceOn)}><span>{voiceOn ? <Volume2 size={19} /> : <VolumeX size={19} />} ڕێنمایی دەنگی</span><i className={`kw-switch ${voiceOn ? 'on' : ''}`} /></button>
             <button className="kw-setting" onClick={() => { setSavingFor('home'); setSheet('search'); }}><span><House size={19} /> گۆڕینی ماڵ</span><small>{places.home?.name || 'دیارینەکراوە'}</small></button>

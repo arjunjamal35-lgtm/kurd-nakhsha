@@ -475,3 +475,8 @@ input { -webkit-user-select: text; user-select: text; }
 /* v49: the tip of each pin's tail sits exactly on its place (anchor is the bottom of the pin box) */
 .kw-report-wrap { display: flow-root; } /* keeps the child margin inside the box */
 .kw-report-wrap > .kw-report:not(.kw-bump) { margin-bottom: 8px; }
+
+/* v50: saved routes */
+.kw-saved-open { margin-top: 10px; }
+.kw-saved-open.alert { background: #fff4e5; color: #b45309; }
+.kw-full-title { font-size: 17px; color: var(--text); }
