@@ -39,7 +39,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '43'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '44'; // shown as v1, v2, v3 … — add 1 on every update
+// newest Android app build: keep it the same as versionCode in android-app/patch-android.mjs.
+// Installed apps with an older build show a notice to download the new one.
+const LATEST_APK_BUILD = 5;
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -964,6 +967,19 @@ function App() {
   // ----- self-update: when a new version is published, open phones load it by themselves -----
   // (never in the middle of a navigation: it waits until the trip ends)
   const [newVer, setNewVer] = useState(null);
+  // v44: the Android app itself (the APK) — which build is installed, and which is the newest
+  const apkNewest = LATEST_APK_BUILD;
+  const [apkMine, setApkMine] = useState(null); // { version, build }
+  useEffect(() => {
+    if (!NATIVE) return;
+    const A = window.Capacitor.isPluginAvailable?.('App') ? nativePlugin('App') : null;
+    if (!A?.getInfo) { setApkMine({ version: '?', build: 0 }); return; } // very old app: no way to ask, so it is older than 1.3
+    Promise.resolve(A.getInfo()).then((i) => setApkMine({ version: String(i?.version || '?'), build: +i?.build || 0 })).catch(() => setApkMine({ version: '?', build: 0 }));
+  }, []);
+  const [apkSkip, setApkSkip] = useStored('kw-apk-skip', 0);
+  const apkOld = NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest && apkSkip !== apkNewest;
+  // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
+  const openApkDownload = () => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; };
   useEffect(() => {
     let stop = false;
     const check = async () => {
@@ -1844,7 +1860,7 @@ function App() {
             )}
             {!standalone && !NATIVE && <button className="kw-setting" onClick={installApp}><span><Download size={19} /> دامەزراندنی ئەپ لەسەر مۆبایل</span><small>بێ وێبگەڕ</small></button>}
             <button className="kw-setting" onClick={() => { setRecents([]); flash('مێژوو سڕایەوە'); }}><span><Trash2 size={19} /> سڕینەوەی مێژوو</span></button>
-            <button className="kw-setting" onClick={() => { setSheet('home'); recenter(); }}><span><Crosshair size={19} /> GPS</span><small>{gpsState === 'ok' ? 'چالاک' : gpsState === 'denied' ? 'ڕێگەپێنەدراو' : '—'}{NATIVE && <span dir="ltr" style={{ display: 'block', fontSize: 10, opacity: 0.7 }}>{`bg:${BgGeo ? '✓' : '✗'} w:${String(watchId.current ?? '-').slice(0, 8)}${nativeDiag.err ? ` e:${nativeDiag.err}` : ''}`}</span>}</small></button>
+            <button className="kw-setting" onClick={() => { setSheet('home'); recenter(); }}><span><Crosshair size={19} /> GPS</span><small>{gpsState === 'ok' ? 'چالاک' : gpsState === 'denied' ? 'ڕێگەپێنەدراو' : '—'}{NATIVE && <span dir="ltr" style={{ display: 'block', fontSize: 10, opacity: 0.7 }}>{`bg:${BgGeo ? '✓' : '✗'} w:${String(watchId.current ?? '-').slice(0, 8)}${nativeDiag.err ? ` e:${nativeDiag.err}` : ''}${apkMine ? ` app:${apkMine.version}(${apkMine.build})` : ''}`}</span>}</small></button>
             <div className="kw-dev">
               <div><small>ئامادەکردن</small><b>{DEV_NAME}</b></div>
               <div className="kw-wa-col">
@@ -1866,6 +1882,13 @@ function App() {
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
+      {apkOld && !nav && (
+        <div className="kw-apkup" role="alert">
+          <span>📲 وەشانێکی نوێی ئەپەکە هاتووە</span>
+          <button className="kw-apkup-go" onClick={openApkDownload}>نوێکردنەوە</button>
+          <button className="kw-apkup-x" onClick={() => setApkSkip(apkNewest)} aria-label="داخستن"><X size={18} /></button>
+        </div>
+      )}
       {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
     </div>
   );
