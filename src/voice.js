@@ -29,6 +29,10 @@ export const PHRASES = [
     ['alert_traffic', 'قەرەباڵغی لە پێشەوەیە'], ['alert_closure', 'ڕێگا داخراوە لە پێشەوە'], ['alert_camera', 'کامێرای خێرایی لە پێشەوەیە'], ['alert_bump', 'ئاگاداربە، تاسە لە پێشەوەیە'], ['alert_checkpoint', 'ئاگاداربە، خاڵی پشکنین لە پێشەوەیە'],
     ['speeding', 'خێراییت زۆرە، هێواش بەرەوە'],
   ] },
+  // v58: said once when the road's speed limit changes
+  { group: 'سنووری خێرایی', items: [
+    ['limit_20', 'سنووری خێرایی ٢٠'], ['limit_30', 'سنووری خێرایی ٣٠'], ['limit_40', 'سنووری خێرایی ٤٠'], ['limit_50', 'سنووری خێرایی ٥٠'], ['limit_60', 'سنووری خێرایی ٦٠'], ['limit_70', 'سنووری خێرایی ٧٠'], ['limit_80', 'سنووری خێرایی ٨٠'], ['limit_90', 'سنووری خێرایی ٩٠'], ['limit_100', 'سنووری خێرایی ١٠٠'], ['limit_110', 'سنووری خێرایی ١١٠'], ['limit_120', 'سنووری خێرایی ١٢٠'],
+  ] },
 ];
 export const TEXT = Object.fromEntries(PHRASES.flatMap((g) => g.items));
 const EXTS = ['mp3', 'm4a', 'webm', 'ogg', 'wav'];
@@ -215,8 +219,15 @@ async function playKeys(keys, useTts) {
 // Prompts wait for the one that is already playing (nothing gets cut off),
 // unless { interrupt: true } is passed. { chime: 'camera' | 'bump' } plays a bell first.
 /* ---------- Android app: where the voice goes (car on radio = send it as a phone call) ---------- */
+// v60: route 'nav' = Android's navigation sound (music/radio on Bluetooth only gets quieter, it is not cut
+// and the car does not show a phone call). 'auto' = the old way (Bluetooth -> phone call).
 let route = 'media', knAudio = null;
 export function setVoiceRoute(r, plugin) { route = r || 'media'; knAudio = plugin || null; }
+const toNative = (r, bt) => (r === 'nav' ? 'media' : r === 'auto' ? (bt ? 'call' : 'media') : r);
+// v60: "bell only": every prompt becomes just its bell, no words
+let chimeOnly = false;
+export function setChimeOnly(on) { chimeOnly = !!on; }
+export const chimeOnlyNow = () => chimeOnly;
 const CHIME_FILE = { camera: '/sounds/chime-camera.wav', bump: '/sounds/chime-bump.wav', default: '/sounds/chime-default.wav' };
 function nativeUrls(keys, bell) {
   if (navigator.onLine === false) return null; // v51: the old app's player downloads each clip
@@ -312,17 +323,17 @@ export const voiceRouteNow = () => route;
 
 // { valid: () => bool } is checked right before the prompt plays: an alert that waited in the queue
 // is dropped if it no longer applies (e.g. the car already passed the camera)
-export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null } = {}) {
+export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null, force = false } = {}) {
   if (interrupt) stopVoice();
   const gen = generation;
+  if (chimeOnly && !force) { keys = []; bell = bell || 'default'; useTts = false; }
   const work = async () => {
     if (gen !== generation) return;
     if (valid && !valid()) return;
     if (route !== 'media' && knAudio) {
       const info = await knInfo();
       if (info.items) {
-        let r = route;
-        if (r === 'auto') r = info.bluetooth ? 'call' : 'media';
+        const r = toNative(route, info.bluetooth);
         const items = await nativeItems(keys, bell, useTts, !!info.tts);
         if (gen !== generation || (valid && !valid())) return;
         if (items) { try { await Promise.resolve(knAudio.play({ items, route: r })); return; } catch { /* fall back to the web player */ } }
@@ -331,6 +342,7 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
     if (route !== 'media' && knAudio && !(nativeInfo && nativeInfo.items)) {
       // v45 'auto': Bluetooth connected (car on radio or music) -> sent as a call so it is always heard; no Bluetooth -> normal player on the phone
       let r = route;
+      if (r === 'nav') r = 'media';
       if (r === 'auto') { try { const i = await Promise.resolve(knAudio.info()); r = i && i.bluetooth === false ? 'media' : 'call'; } catch { r = 'call'; } }
       const urls = r !== 'media' ? nativeUrls(keys, bell) : null;
       if (urls) { try { await Promise.resolve(knAudio.play({ urls, route: r })); return; } catch { /* fall back to the normal player */ } }

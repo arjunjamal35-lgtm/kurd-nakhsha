@@ -1,0 +1,41 @@
+name: Move uploaded files to the top
+
+# v62: a zip uploaded with its kurd-nakhsha/ folder put the new version inside that folder, so the site and the
+# app kept showing the old version. This puts the files where Vercel builds them and removes the folder.
+on:
+  push:
+    paths:
+      - 'kurd-nakhsha/**'
+      - '.github/workflows/fix-nested.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move kurd-nakhsha/ to the top
+        run: |
+          # run a copy, because the move replaces the script itself
+          S=kurd-nakhsha/scripts/fix-nested.sh; [ -f "$S" ] || S=scripts/fix-nested.sh
+          cp "$S" "$RUNNER_TEMP/fix-nested.sh"
+          bash "$RUNNER_TEMP/fix-nested.sh"
+      - name: Commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          # same author as the upload, so Vercel builds it like any other update
+          git config user.name "$(git log -1 --format=%an)"
+          git config user.email "$(git log -1 --format=%ae)"
+          V=$(sed -n 's/.*"version": *"\([0-9]*\).*/\1/p' package.json)
+          APP=$(git diff --cached --name-only | grep -E '^(android-app/|public/apk.json)' || true)
+          git commit -q -m "v$V (moved to the top)"
+          git push
+          # a push made here does not start other workflows by itself, so start the APK build when the app part changed
+          if [ -n "$APP" ]; then gh workflow run android.yml --ref "${GITHUB_REF_NAME}"; fi

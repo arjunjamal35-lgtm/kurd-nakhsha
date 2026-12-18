@@ -37,7 +37,7 @@ export default function VoiceStudio({ onClose, flash }) {
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
-        if (blob.size > 800) { await saveClip(key, blob); flash('تۆمار کرا ✓'); say([key], { useTts: false, interrupt: true }); }
+        if (blob.size > 800) { await saveClip(key, blob); flash('تۆمار کرا ✓'); say([key], { useTts: false, interrupt: true, force: true }); }
         setRecKey(null); recRef.current = null; refresh();
       };
       recRef.current = rec; setRecKey(key); rec.start();
@@ -49,7 +49,7 @@ export default function VoiceStudio({ onClose, flash }) {
   const onFile = async (e) => {
     const f = e.target.files?.[0]; const key = uploadFor.current; e.target.value = '';
     if (!f || !key) return;
-    await saveClip(key, f); flash('فایلەکە دانرا ✓'); refresh(); say([key], { useTts: false, interrupt: true });
+    await saveClip(key, f); flash('فایلەکە دانرا ✓'); refresh(); say([key], { useTts: false, interrupt: true, force: true });
   };
 
   const download = async (key) => {
@@ -81,7 +81,7 @@ export default function VoiceStudio({ onClose, flash }) {
         <div className="kw-studio-help">
           <b>🎙</b> دابگرە و ڕستەکە بخوێنەوە، پاشان دووبارە دابگرە. <b>▶</b> بۆ گوێگرتن.
           <div className="kw-studio-actions">
-            <button onClick={() => say(['in_300', 'right'], { interrupt: true })}><Play size={16} /> تاقیکردنەوە</button>
+            <button onClick={() => say(['in_300', 'right'], { interrupt: true, force: true })}><Play size={16} /> تاقیکردنەوە</button>
             <button onClick={downloadAll}><Download size={16} /> دابەزاندنی هەموو</button>
             {mine.length > 0 && <button className="kw-danger" onClick={deleteMine}><Trash2 size={16} /> سڕینەوەی تۆمارەکانی خۆم ({mine.length})</button>}
           </div>
@@ -97,7 +97,7 @@ export default function VoiceStudio({ onClose, flash }) {
                   <div className="kw-clip-txt"><b>{text}</b><small dir="ltr">{key}</small></div>
                   <div className="kw-clip-btns">
                     <button className={`rec-btn ${rec ? 'on' : ''}`} onClick={() => (rec ? stopRec() : startRec(key))} aria-label="تۆمار">{rec ? <Square size={16} /> : <Mic size={17} />}</button>
-                    <button onClick={() => say([key], { useTts: true, interrupt: true })} aria-label="لێدان"><Play size={16} /></button>
+                    <button onClick={() => say([key], { useTts: true, interrupt: true, force: true })} aria-label="لێدان"><Play size={16} /></button>
                     <button onClick={() => { uploadFor.current = key; fileRef.current?.click(); }} aria-label="فایل"><Upload size={16} /></button>
                     {src === 'local' && <button onClick={() => download(key)} aria-label="دابەزاندن"><Download size={16} /></button>}
                     {src === 'local' && <button onClick={async () => { await deleteClip(key); refresh(); }} aria-label="سڕینەوە"><Trash2 size={16} /></button>}

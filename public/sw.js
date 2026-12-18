@@ -72,6 +72,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.hostname === 'tiles.openfreemap.org') { e.respondWith(tile(req)); return; }
+  // v58: hill shapes for the 3D view and the shaded mountains, kept with the map tiles
+  if (url.hostname === 's3.amazonaws.com' && url.pathname.startsWith('/elevation-tiles-prod/')) { e.respondWith(tile(req)); return; }
   if (url.origin !== location.origin) return;
   const p = url.pathname;
   if (req.mode === 'navigate') { e.respondWith(networkFirst(req, STATIC, '/')); return; }

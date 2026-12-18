@@ -99,6 +99,81 @@ function recolor(map, theme) {
   }
 }
 
+/* ---------- v58: relief, 3D buildings, 3D terrain, sky ---------- */
+// Free height data: Terrain Tiles on AWS Open Data (terrarium PNG). Two sources: MapLibre draws terrain and
+// shading best from separate sources. The shading only reads small zooms (up to 12), so it costs little data.
+const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+const DEM_ATTR = 'Terrain Tiles: Mapzen, USGS, NASA SRTM';
+const SKY = {
+  light: { 'sky-color': '#9ccbf2', 'horizon-color': '#e6f1fb', 'fog-color': '#eef0f2', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.6 },
+  dark: { 'sky-color': '#0b1626', 'horizon-color': '#243650', 'fog-color': '#1b2433', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.4 },
+};
+// v59: the normal view looks like v57 again (no haze at the horizon); the sky is only part of the 3D view
+const skyOn = new WeakSet();
+function firstBaseLayerAbove(map, re) {
+  const layers = map.getStyle()?.layers || [];
+  return layers.find((l) => !OUR_LAYERS.test(l.id) && (l.type === 'symbol' || re.test(l.id)))?.id;
+}
+function buildingSource(map) {
+  const l = (map.getStyle()?.layers || []).find((x) => x['source-layer'] === 'building' && x.source);
+  return l ? l.source : null;
+}
+function applyRelief(map, { theme, sat, view3d, online }) {
+  const add = (id, maxzoom) => { if (!map.getSource(id)) map.addSource(id, { type: 'raster-dem', tiles: [DEM_TILES], tileSize: 256, encoding: 'terrarium', maxzoom, attribution: DEM_ATTR }); };
+  try {
+    // soft hill shading, under the roads and names; v59: only in the 3D view (in the normal view it made the
+    // phone slow while the map moved over a long route), hidden on the aerial photo
+    if (online && view3d) {
+      add('kw-dem-hs', 12);
+      if (!map.getLayer('kw-hillshade')) {
+        map.addLayer({ id: 'kw-hillshade', type: 'hillshade', source: 'kw-dem-hs', maxzoom: 16, paint: { 'hillshade-exaggeration': 0.3, 'hillshade-illumination-anchor': 'map' } }, firstBaseLayerAbove(map, /^(road|highway|tunnel|bridge|transportation|aeroway|building)/));
+      }
+    }
+    if (map.getLayer('kw-hillshade')) {
+      map.setLayoutProperty('kw-hillshade', 'visibility', sat || !view3d ? 'none' : 'visible');
+      map.setPaintProperty('kw-hillshade', 'hillshade-shadow-color', theme === 'dark' ? '#060a12' : '#5a6470');
+      map.setPaintProperty('kw-hillshade', 'hillshade-highlight-color', theme === 'dark' ? '#2a3650' : '#ffffff');
+      map.setPaintProperty('kw-hillshade', 'hillshade-accent-color', theme === 'dark' ? '#0b1220' : '#7a828c');
+    }
+    // 3D buildings: use the style's own 3D layer when it has one, otherwise add ours
+    const own3d = (map.getStyle()?.layers || []).some((l) => l.type === 'fill-extrusion' && l.id !== 'kw-buildings-3d');
+    const bsrc = buildingSource(map);
+    if (view3d && !own3d && bsrc && !map.getLayer('kw-buildings-3d')) {
+      map.addLayer({
+        id: 'kw-buildings-3d', type: 'fill-extrusion', source: bsrc, 'source-layer': 'building', minzoom: 14,
+        paint: {
+          'fill-extrusion-color': theme === 'dark' ? '#2f3a4c' : '#dcd8d2',
+          'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 15.5, ['coalesce', ['get', 'render_height'], ['get', 'height'], 7]],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+          'fill-extrusion-opacity': 0.85,
+        },
+      }, firstBaseLayerAbove(map, /^$/));
+    }
+    if (map.getLayer('kw-buildings-3d')) {
+      map.setLayoutProperty('kw-buildings-3d', 'visibility', view3d && !sat ? 'visible' : 'none');
+      map.setPaintProperty('kw-buildings-3d', 'fill-extrusion-color', theme === 'dark' ? '#2f3a4c' : '#dcd8d2');
+    }
+    // 3D mountains and valleys (only in the 3D view, and only with internet)
+    if (view3d && online) {
+      add('kw-dem', 14);
+      map.setTerrain({ source: 'kw-dem', exaggeration: 1.25 });
+    } else if (map.getTerrain?.()) map.setTerrain(null);
+    if (view3d) { map.setSky?.(SKY[theme] || SKY.light); skyOn.add(map); }
+    else if (skyOn.has(map)) { map.setSky?.(undefined); skyOn.delete(map); } // back to the style's own (none)
+  } catch { /* style not ready or an older phone: keep the flat map */ }
+}
+
+// v58: a small arrow drawn on the route line, so the direction of travel is always clear
+function addArrowImage(map) {
+  if (map.hasImage?.('kw-arrow')) return;
+  const size = 32;
+  const c = document.createElement('canvas'); c.width = size; c.height = size;
+  const g = c.getContext('2d'); if (!g) return;
+  g.strokeStyle = '#ffffff'; g.lineWidth = 5; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(11, 8); g.lineTo(21, 16); g.lineTo(11, 24); g.stroke();
+  map.addImage('kw-arrow', g.getImageData(0, 0, size, size), { pixelRatio: 2 });
+}
+
 /* ---------- the map object ---------- */
 export function createMap(container, center, handlers) {
   const map = new maplibregl.Map({
@@ -109,6 +184,8 @@ export function createMap(container, center, handlers) {
   applySat = makeApplySat(map);
 
   let theme = 'light';
+  let view3d = false; // v58
+  const relief = () => applyRelief(map, { theme, sat: satOn, view3d, online: typeof navigator === 'undefined' || navigator.onLine !== false });
   let loaded = false;
   const pending = [];
   const whenReady = (fn) => (loaded ? fn() : pending.push(fn));
@@ -123,6 +200,14 @@ export function createMap(container, center, handlers) {
     map.addLayer({ id: 'route-main', type: 'line', source: 'routes', filter: ['all', ['==', ['get', 'active'], true], ['==', ['get', 'mode'], 'car']], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#2b9bff', 'line-width': width } });
     map.addSource('traffic', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'route-walk', type: 'line', source: 'routes', filter: ['all', ['==', ['get', 'active'], true], ['==', ['get', 'mode'], 'foot']], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#1a8cff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4, 17, 9], 'line-dasharray': [0.1, 1.8] } });
+    // v58: arrows along the active route (car)
+    try {
+      addArrowImage(map);
+      // v59: own source, set once per route (the route line itself is redrawn on every GPS fix during a trip)
+      map.addSource('route-arrows-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'route-arrows', type: 'symbol', source: 'route-arrows-src', minzoom: 12,
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 12, 80, 18, 140], 'icon-image': 'kw-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.55, 16, 0.9, 19, 1.3], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map' } });
+    } catch { /* arrows are only decoration */ }
     map.on('click', 'route-alt', (e) => handlers.onRouteClick?.(e.features?.[0]?.properties?.idx));
     map.on('mouseenter', 'route-alt', () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', 'route-alt', () => { map.getCanvas().style.cursor = ''; });
@@ -139,6 +224,7 @@ export function createMap(container, center, handlers) {
       }
     }
     recolor(map, theme);
+    relief();
     loaded = true;
     pending.splice(0).forEach((fn) => fn());
   });
@@ -146,6 +232,9 @@ export function createMap(container, center, handlers) {
   // user gestures stop the follow camera
   map.on('movestart', (e) => { if (e.originalEvent) handlers.onUserMove?.(); });
   map.on('moveend', () => { const c = map.getCenter(); handlers.onViewMove?.([c.lat, c.lng]); });
+  // v58: internet came back: add the relief / 3D that was left out while offline
+  const onOnline = () => whenReady(relief);
+  if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
 
   // long-press (touch) or right-click drops a pin
   let pressTimer = null;
@@ -160,6 +249,9 @@ export function createMap(container, center, handlers) {
 
   /* markers */
   let userMarker = null, userKind = null, destMarker = null, friendMarker = null;
+  let navOn = false;
+  let routeLabels = [];
+  let arrowsFor = null; // v59: the route the arrows were drawn for
   const reportMarkers = new Map();
 
   return {
@@ -167,9 +259,18 @@ export function createMap(container, center, handlers) {
     getCenter: () => { const c = map.getCenter(); return [c.lat, c.lng]; },
     // the map point under a screen point (e.g. the red + while placing a report), whatever padding the map has
     pointAt(x, y) { const r = map.getContainer().getBoundingClientRect(); const c = map.unproject([x - r.left, y - r.top]); return [c.lat, c.lng]; },
-    setTheme(t) { theme = t; whenReady(() => { recolor(map, t); if (satOn) applySat(true); }); },
+    setTheme(t) { theme = t; whenReady(() => { recolor(map, t); if (satOn) applySat(true); relief(); }); },
+    // v58: the 3D view (tilted camera, 3D buildings, mountains); off = the flat view of v57
+    set3d(on) {
+      view3d = !!on;
+      whenReady(() => {
+        relief();
+        if (!navOn) map.easeTo({ pitch: on ? 55 : 0, duration: 700 });
+      });
+    },
+    is3d: () => view3d,
     // aerial photos under the street names (Esri World Imagery), so every alley and house can be seen
-    setSatellite(on) { satOn = on; whenReady(() => applySat(on)); },
+    setSatellite(on) { satOn = on; whenReady(() => { applySat(on); relief(); }); },
     setUser(pos, heading, kind, vehicle = 'sedan') {
       if (!pos) return;
       const look = kind === 'car' ? `car-${vehicle}` : kind;
@@ -194,6 +295,20 @@ export function createMap(container, center, handlers) {
           return { type: 'Feature', properties: { idx: i, active: i === activeIdx, mode }, geometry: { type: 'LineString', coordinates: coords.map(ll) } };
         });
         map.getSource('routes')?.setData({ type: 'FeatureCollection', features });
+        const act = mode === 'car' ? list[activeIdx] : null;
+        if (act !== arrowsFor) {
+          arrowsFor = act;
+          map.getSource('route-arrows-src')?.setData({ type: 'FeatureCollection', features: act ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: act.coords.map(ll) } }] : [] });
+        }
+      });
+    },
+    // v58: a bubble on every route with its time; tap a bubble to pick that route
+    setRouteLabels(items) {
+      routeLabels.forEach((m) => m.remove()); routeLabels = [];
+      (items || []).forEach((it) => {
+        const d = el(`kw-rlabel ${it.active ? 'on' : ''} ${it.best ? 'best' : ''}`, `<b>${it.text}</b>${it.sub ? `<small>${it.sub}</small>` : ''}`);
+        d.addEventListener('click', (e) => { e.stopPropagation(); handlers.onRouteClick?.(it.idx); });
+        routeLabels.push(new maplibregl.Marker({ element: d, anchor: 'bottom' }).setLngLat(ll(it.pos)).addTo(map));
       });
     },
     setReports(list, render) {
@@ -236,16 +351,25 @@ export function createMap(container, center, handlers) {
       let w = 180, s = 90, e = -180, n = -90;
       list.forEach((r) => r.coords.forEach(([la, ln]) => { w = Math.min(w, ln); e = Math.max(e, ln); s = Math.min(s, la); n = Math.max(n, la); }));
       const desktop = window.innerWidth >= 900;
-      map.fitBounds([[w, s], [e, n]], { padding: { top: 110, bottom: desktop ? 60 : Math.round(window.innerHeight * 0.46), left: desktop ? 60 : 40, right: desktop ? 460 : 40 }, bearing: 0, pitch: 0, duration: 900, maxZoom: 17 });
+      // v61: MapLibre adds the padding left over from the home or navigation camera to this one, which made
+      // the routes overview tiny (or not move at all), so start from no padding
+      map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+      // v61: keep the whole route above the routes card (it covers more than half of a phone screen)
+      const H = window.innerHeight, sheet = !desktop && document.querySelector('.kw-sheet');
+      const sh = sheet ? sheet.offsetHeight : 0; // its height, not its place: it is still sliding up now
+      const below = sh > 0 && sh < H ? sh + 24 : Math.round(H * 0.46);
+      map.fitBounds([[w, s], [e, n]], { padding: { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 }, bearing: 0, pitch: 0, duration: 900, maxZoom: 17 });
     },
     // navigation camera: heading-up, tilted, user in the lower part of the screen
     followNav(pos, heading, speedKmh, mode) {
+      navOn = true;
       const h = map.getContainer().clientHeight;
       const zoom = mode === 'foot' ? 18 : speedKmh > 80 ? 15.6 : speedKmh > 45 ? 16.4 : 17.2;
-      map.easeTo({ center: ll(pos), bearing: heading || map.getBearing(), pitch: 58, zoom, padding: { top: Math.round(h * 0.42), bottom: 90, left: 0, right: 0 }, duration: 950, easing: (t) => t });
+      map.easeTo({ center: ll(pos), bearing: heading || map.getBearing(), pitch: view3d ? 62 : 58, zoom, padding: { top: Math.round(h * 0.42), bottom: 90, left: 0, right: 0 }, duration: 950, easing: (t) => t });
     },
     followFree(pos, zoom, bottom = 0) {
-      map.easeTo({ center: ll(pos), zoom: Math.max(map.getZoom(), zoom || 15), pitch: 0, bearing: 0, padding: { top: 0, bottom: Math.round(bottom), left: 0, right: 0 }, duration: 800 });
+      navOn = false;
+      map.easeTo({ center: ll(pos), zoom: Math.max(map.getZoom(), zoom || 15), pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: Math.round(bottom), left: 0, right: 0 }, duration: 800 });
     },
     // admin list: go to a report and open its card
     openReport(id, pos) {
@@ -262,8 +386,8 @@ export function createMap(container, center, handlers) {
       };
       map.once('moveend', () => setTimeout(open, 150));
     },
-    flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
-    resetView() { map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
+    flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: view3d ? 45 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
+    resetView() { navOn = false; map.easeTo({ pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
     // v46: a friend's car (live trip link)
     setFriend(pos) {
       if (!pos) { friendMarker?.remove(); friendMarker = null; return; }
@@ -306,6 +430,6 @@ export function createMap(container, center, handlers) {
       }
       return [...keys].slice(0, ROUTE_TILE_MAX).map((k) => { const [z, x, y] = k.split('/'); return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
     },
-    destroy() { map.remove(); },
+    destroy() { if (typeof window !== 'undefined') window.removeEventListener('online', onOnline); map.remove(); },
   };
 }

@@ -6,16 +6,22 @@ import {
   ArrowUp, CornerUpLeft, CornerUpRight, ArrowUpLeft, ArrowUpRight, Undo2, RotateCw, Car, Moon, Sun,
   Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft,
   Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
+  Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
-const OfflineMap = React.lazy(() => import('./OfflineMap.jsx'));
+// v61: the offline-map part of the menu is a separate file. With no internet it could not be fetched if the
+// phone had never opened this version of the menu, and the whole app showed the error page. Now it is fetched
+// early while there is internet (the service worker keeps it), and if it still can't load, the menu shows a note.
+const loadOfflineMap = () => import('./OfflineMap.jsx');
+const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: OfflineMapMissing })));
+function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly } from './voice.js';
 import { buildNavPlan, markSpoken } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
@@ -34,6 +40,7 @@ const nativePlugin = (name) => {
   return null;
 };
 const BgGeo = nativePlugin('BackgroundGeolocation');
+if (NATIVE) setTimeout(() => { if (navigator.onLine !== false) loadOfflineMap().catch(() => {}); }, 4000); // v61: keep it on the phone
 const nativeDiag = { err: '' }; // shown in the menu (GPS row) inside the Android app
 const DEV_WHATSAPP = '9647701469591'; // 0770 146 9591 with Iraq code
 const CLIP_DIST = [2000, 1000, 800, 500, 400, 300, 200, 150, 100, 50];
@@ -46,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '57'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '62'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 11; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -61,6 +68,13 @@ const WAIT_SUBS = REPORT_SUBS.wait; // checkpoint waiting times (same list as fi
 const PERMANENT = ['camera', 'bump', 'checkpoint']; // stay on the map until removed
 const ALERT_RADIUS = 300; // metres: chime + voice when this close
 const SPEED_LIMITS = [30, 40, 50, 60, 70, 80, 100, 120];
+// v58: speed limits that have a recorded Sorani clip "سنووری خێرایی …" (voice.js, limit_<n>)
+const LIMIT_CLIPS = [20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+const FAV_EMOJIS = ['⭐', '❤️', '🏠', '🏢', '🏫', '🏥', '🕌', '🛒', '⛽', '☕', '🍽️', '🏋️', '👪', '🌳'];
+// v58: how many seconds a report on a route counts for when the best route is picked
+const ROUTE_PENALTY = { traffic: 420, closure: 5400, crash: 300, hazard: 60, police: 0, camera: 0, bump: 4, checkpoint: 90 };
+const WAIT_MINUTES = [0, 5, 20, 40]; // same order as the checkpoint waiting times
+const WEEKDAYS = ['یەکشەممە', 'دووشەممە', 'سێشەممە', 'چوارشەممە', 'پێنجشەممە', 'هەینی', 'شەممە'];
 const CAM_SVG = '<svg viewBox="0 0 32 32" width="26" height="26"><g fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9.5 21.5 5.2a1.6 1.6 0 0 1 2 1.1l1.6 6a1.6 1.6 0 0 1-1.1 2L7.5 18.6a1.6 1.6 0 0 1-2-1.1L4 11.5a1.6 1.6 0 0 1 1-2z" fill="#fff"/><path d="M25.2 10.6 28.5 9.7v5.5l-2.6.7"/><path d="M12 17.3l1.5 5.5M8 26.5h9"/></g><circle cx="20.6" cy="9.6" r="1.9" fill="#6d28d9"/><circle cx="8.3" cy="12.4" r="1.1" fill="#f43f5e"/></svg>';
 // two cars hitting head-on (original drawing); a = car colour, b = background colour
 const crashSvg = (a, b, size = 30) => `<svg viewBox="0 0 32 32" width="${size}" height="${size}"><g transform="translate(16.9 2.5) scale(-.9 .9) rotate(-9 9 19)"><path d="M1.5 21.5v-3.6c0-.9.6-1.6 1.4-1.8l1.9-.5 2.3-3.6c.3-.5.9-.8 1.5-.8h4.3c.6 0 1.1.3 1.4.8l2.2 3.6v5.9z" fill="${a}"/><path d="M7.6 15.4l1.6-2.5h3.2l1.5 2.5z" fill="${b}"/><circle cx="5.6" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="13" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="2.8" cy="18.2" r="1" fill="#ffd43b"/></g><g transform="translate(15.1 2.5) scale(.9) rotate(-13 9 19)"><path d="M1.5 21.5v-3.6c0-.9.6-1.6 1.4-1.8l1.9-.5 2.3-3.6c.3-.5.9-.8 1.5-.8h4.3c.6 0 1.1.3 1.4.8l2.2 3.6v5.9z" fill="${a}"/><path d="M7.6 15.4l1.6-2.5h3.2l1.5 2.5z" fill="${b}"/><circle cx="5.6" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="13" cy="21.8" r="2.3" fill="${b}" stroke="${a}" stroke-width="1.6"/><circle cx="2.8" cy="18.2" r="1" fill="#ffd43b"/></g><path d="M16 3.5l1.2 3.3 3.1-1.6-1.3 3.3 3.4.7-3.2 1.4 1.6 3-3.2-1.4-1.6 3.1-1-3.3-3.4.9 2-2.8-3-1.6 3.4-.4-1-3.3 2.9 1.9z" fill="#ffd43b" stroke="${a === '#fff' ? '#fff' : '#b91c1c'}" stroke-width=".8" stroke-linejoin="round"/></svg>`;
@@ -335,12 +349,17 @@ const LIMIT_CELL = 0.02;
 const limitCell = (p) => `${Math.floor(p[0] / LIMIT_CELL)},${Math.floor(p[1] / LIMIT_CELL)}`;
 async function fetchRoadLimits(p) {
   const lat = ((Math.floor(p[0] / LIMIT_CELL) + 0.5) * LIMIT_CELL).toFixed(3), lon = ((Math.floor(p[1] / LIMIT_CELL) + 0.5) * LIMIT_CELL).toFixed(3);
-  const d = await overpass(`[out:json][timeout:25];way(around:1900,${lat},${lon})["highway"]["maxspeed"];out tags geom;`);
+  // v58: also roads where the limit is only given for one direction (maxspeed:forward / maxspeed:backward)
+  const d = await overpass(`[out:json][timeout:25];way(around:1900,${lat},${lon})["highway"][~"^maxspeed(:forward|:backward)?$"~"^[0-9]"];out tags geom;`);
+  const num = (v) => { const n = parseInt(v, 10); return n > 0 ? (/mph/.test(String(v)) ? Math.round(n * 1.609) : n) : null; };
   return (d.elements || []).map((w) => {
-    const limit = parseInt(w.tags?.maxspeed, 10);
-    if (!(limit > 0) || !w.geometry?.length) return null;
+    const t = w.tags || {};
+    const both = num(t.maxspeed);
+    const fwd = num(t['maxspeed:forward']) || both, bwd = num(t['maxspeed:backward']) || both;
+    const limit = fwd || bwd;
+    if (!limit || !w.geometry?.length) return null;
     const coords = w.geometry.map((g) => [g.lat, g.lon]);
-    return { limit, coords, cum: cumulative(coords) };
+    return { limit, fwd, bwd, coords, cum: cumulative(coords) };
   }).filter(Boolean);
 }
 
@@ -425,6 +444,65 @@ async function fetchOfflineData(from, to, mode, vehicle, via) {
   return { data: fixGeometry(d), truck: costing === 'truck' };
 }
 
+// v58: a second, different router (Valhalla, FOSSGIS public server) for more choice when OSRM gives fewer than 3 routes
+async function fetchValhallaAlts(from, to) {
+  const q = valhallaQuery(from, to, [], 'auto');
+  const r = await fetch(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`);
+  if (!r.ok) throw new Error('alt');
+  const d = await r.json();
+  if (d.code !== 'Ok' || !d.routes?.length) throw new Error('alt');
+  return fixGeometry(d);
+}
+const withTimeout = (job, ms) => Promise.race([job, new Promise((res) => setTimeout(() => res(null), ms))]);
+// v59: fast "how far is this point from the route" for long routes. The route's pieces are put in squares of
+// about 300 m once, so a point is only compared with the few pieces near it (v58 compared it with the whole
+// route, which froze the phone on long routes with many reports or cameras on the way)
+const RG = 0.003;
+const routeGrids = new WeakMap();
+function routeGrid(r) {
+  let g = routeGrids.get(r);
+  if (g) return g;
+  g = new Map();
+  const c = r.coords;
+  for (let i = 0; i < c.length - 1; i++) {
+    const a = c[i], b = c[i + 1];
+    const i0 = Math.floor(Math.min(a[0], b[0]) / RG), i1 = Math.floor(Math.max(a[0], b[0]) / RG);
+    const j0 = Math.floor(Math.min(a[1], b[1]) / RG), j1 = Math.floor(Math.max(a[1], b[1]) / RG);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) continue; // a broken piece hundreds of km long: skip it
+    for (let x = i0; x <= i1; x++) for (let y = j0; y <= j1; y++) { const k = `${x},${y}`; const l = g.get(k); if (l) l.push(i); else g.set(k, [i]); }
+  }
+  routeGrids.set(r, g);
+  return g;
+}
+// metres from p to the route, or Infinity when it is further than about 300 m
+function distToRoute(p, r) {
+  const g = routeGrid(r);
+  const ci = Math.floor(p[0] / RG), cj = Math.floor(p[1] / RG);
+  const kx = 111320 * Math.cos((p[0] * Math.PI) / 180), ky = 110540;
+  let best = Infinity;
+  const seen = new Set();
+  for (let x = ci - 1; x <= ci + 1; x++) for (let y = cj - 1; y <= cj + 1; y++) {
+    for (const i of g.get(`${x},${y}`) || []) {
+      if (seen.has(i)) continue; seen.add(i);
+      const a = r.coords[i], b = r.coords[i + 1];
+      const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, bx = (b[1] - p[1]) * kx, by = (b[0] - p[0]) * ky;
+      const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+// share of route b (0..1) that runs on top of route a
+function overlapShare(a, b) {
+  const total = b.cum[b.cum.length - 1];
+  const n = Math.min(120, Math.max(8, Math.round(total / 300)));
+  let same = 0;
+  for (let k = 0; k <= n; k++) if (distToRoute(pointAlong(b.coords, b.cum, (total * k) / n).p, a) < 40) same++;
+  return same / (n + 1);
+}
+
 // v46: `via` = stops on the way (e.g. a petrol station picked from "search along the route")
 async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) {
   let data = null, truck = false;
@@ -448,8 +526,17 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
   if (!data && navigator.onLine !== false && offlineRoadsReady()) {
     try { ({ data, truck } = await fetchOfflineData(from, to, mode, vehicle, via)); } catch { /* nothing more to try */ }
   }
+  // v59: OSRM failed: the other router (Valhalla) is the last try for a car
+  if (!data && mode === 'car' && navigator.onLine !== false) {
+    const alt = await withTimeout(fetchValhallaAlts(from, to).catch(() => null), 15000);
+    if (alt?.routes?.length) data = alt;
+  }
   if (!data) throw new Error('route');
-  return data.routes.slice(0, 3).map((rt, i) => {
+  return buildRoutes(data.routes, mode, truck, via);
+}
+
+function buildRoutes(list, mode, truck, via = []) {
+  const built = list.map((rt, i) => {
     const coords = rt.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
     const cum = cumulative(coords);
     let hint = 0;
@@ -467,6 +554,30 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
     const duration = mode === 'foot' ? Math.max(rt.duration, rt.distance / 1.33) : rt.duration;
     return { id: i, mode, coords, cum, steps: clean, distance: rt.distance, duration, via: named ? streetName(named) : '', truck, stops: via };
   });
+  const out = [];
+  for (const r of built) {
+    if (out.length >= 3) break;
+    if (out.some((a) => overlapShare(a, r) > 0.85)) continue; // the same road with another name: not a real choice
+    out.push(r);
+  }
+  return out.map((r, i) => ({ ...r, id: i }));
+}
+
+// v59: more choice, asked for AFTER the first routes are on the screen (v58 made people wait for it).
+// Returns the old routes (the very same objects, so the one picked stays picked) plus up to 3 in all, or null.
+async function moreRoutes(base, from, to) {
+  if (base.length >= 3) return null;
+  const alt = await withTimeout(fetchValhallaAlts(from, to).catch(() => null), 15000);
+  if (!alt?.routes?.length) return null;
+  let extra;
+  try { extra = buildRoutes(alt.routes, 'car', false); } catch { return null; }
+  const out = [...base];
+  for (const r of extra) {
+    if (out.length >= 3) break;
+    if (out.some((a) => overlapShare(a, r) > 0.85)) continue;
+    out.push({ ...r, id: out.length });
+  }
+  return out.length > base.length ? out : null;
 }
 
 /* ---------------- a stretch of road around a point (for traffic reports) ---------------- */
@@ -574,14 +685,27 @@ function App() {
   const [places, setPlaces] = useStored('kw-places', { home: null, work: null });
   const [recents, setRecents] = useStored('kw-recents', []);
   const [reports, setReports] = useStored('kw-reports-v2', []);
-  const [voiceOn, setVoiceOn] = useStored('kw-voice', true);
+  // v60: three sound modes: 'voice' (words), 'chime' (only the bell), 'off'. Old 'kw-voice' false = off.
+  const [soundMode, setSoundMode] = useStored('kw-sound', (() => { try { return localStorage.getItem('kw-voice') === 'false' ? 'off' : 'voice'; } catch { return 'voice'; } })());
+  const voiceOn = soundMode !== 'off';
+  useEffect(() => { setChimeOnly(soundMode === 'chime'); }, [soundMode]);
+  const nextSound = () => { const n = soundMode === 'voice' ? 'chime' : soundMode === 'chime' ? 'off' : 'voice'; setSoundMode(n); flash(n === 'voice' ? 'دەنگی ڕێنمایی چالاکە' : n === 'chime' ? 'تەنها زەنگ، بەبێ قسە' : 'دەنگ کوژایەوە'); };
+  // v60: where the voice goes in the Android app with Bluetooth: 'nav' = like music, the radio/music only gets quieter (default);
+  // 'auto' = as a phone call (for cars that only play the phone while the stereo is on the radio)
+  const [voiceOut, setVoiceOut] = useStored('kw-voice-out', 'nav');
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
   const [sat, setSat] = useStored('kw-sat', false); // aerial photo map
+  // v58
+  const [favs, setFavs] = useStored('kw-favs', []); // favourite places: { id, name, emoji, pos, address }
+  const [view3d, setView3d] = useStored('kw-3d', false); // 3D view: tilted map, 3D buildings and mountains
+  const [speedCfg, setSpeedCfg] = useStored('kw-speed', { tol: 5, announce: true, warn: true });
+  const [trips, setTrips] = useStored('kw-trips', []); // { t, d (m), s (sec) } for the dashboard
+  const [limitPulse, setLimitPulse] = useState(0);
   const KnAudio = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnAudio') ? nativePlugin('KnAudio') : null), []); // only in app 1.3+
   // v45: no setting any more — with Bluetooth the voice goes to the car as a call (heard over radio or music), without it on the phone
-  useEffect(() => { setVoiceRoute(KnAudio ? 'auto' : 'media', KnAudio); }, [KnAudio]);
+  useEffect(() => { setVoiceRoute(KnAudio ? (voiceOut === 'auto' ? 'auto' : 'nav') : 'media', KnAudio); }, [KnAudio, voiceOut]);
   // v54: in the new Android app the phone itself speaks the trip while the screen is locked (KnNav).
   // While it holds the trip and the page is hidden, the page says nothing, so nothing is said twice.
   const KnNav = useMemo(() => (NATIVE && KnAudio && window.Capacitor.isPluginAvailable?.('KnNav') ? nativePlugin('KnNav') : null), [KnAudio]);
@@ -735,10 +859,57 @@ function App() {
     return out;
   }, [myReports, shipped, hidden, osmHaz, osmOn, cloud, removed, edits, clockTick]); // eslint-disable-line
 
+  /* ----- v58: what is on every route, and which one is best ----- */
+  const showingRoutes = !nav && sheet === 'routes';
+  const routeInfo = useMemo(() => {
+    if (!routes.length || !showingRoutes) return { list: [], best: 0, fastest: 0, shortest: 0 };
+    // v59: only reports that can change which route is better (cameras, bumps and police are left out: there are
+    // thousands of them and they never change the choice)
+    const rel = liveReports.filter((r) => ROUTE_PENALTY[r.type] > 0 && r.type !== 'bump');
+    const list = routes.map((r) => {
+      let s = 90, w = 180, n = -90, e = -180;
+      for (const [la, ln] of r.coords) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
+      const pad = 0.002;
+      const counts = {}; let pen = 0;
+      for (const rep of rel) {
+        const [la, ln] = rep.pos;
+        if (la < s - pad || la > n + pad || ln < w - pad || ln > e + pad) continue;
+        if (distToRoute(rep.pos, r) > 35) continue;
+        counts[rep.type] = (counts[rep.type] || 0) + 1;
+        pen += ROUTE_PENALTY[rep.type];
+        if (rep.type === 'checkpoint') { const wt = waitAt(rep.pos); const k = wt ? WAIT_SUBS.indexOf(wt.sub) : -1; if (k >= 0) pen += WAIT_MINUTES[k] * 60; }
+      }
+      return { counts, pen, score: r.duration + pen };
+    });
+    const argmin = (f) => list.reduce((b, x, i) => (f(i) < f(b) ? i : b), 0);
+    return { list, best: argmin((i) => list[i].score), fastest: argmin((i) => routes[i].duration), shortest: argmin((i) => routes[i].distance) };
+  }, [routes, liveReports, waitAt, showingRoutes]);
+  // a new set of routes: start on the best one (the user can still tap another)
+  const pickedFor = useRef(null);
+  const manualPick = useRef(false); // the user tapped a route themselves: more routes arriving later don't change it
+  useEffect(() => {
+    if (!routes.length || !showingRoutes || pickedFor.current === routes) return;
+    const prev = pickedFor.current;
+    pickedFor.current = routes;
+    const grew = prev && prev.length < routes.length && prev.every((r, i) => routes[i] === r);
+    if (grew && manualPick.current) return;
+    setRouteIdx(routeInfo.best);
+  }, [routes, routeInfo.best, showingRoutes]);
+  const pickRoute = (i) => { manualPick.current = true; setRouteIdx(i); };
+  const bestReason = (() => {
+    const { best, fastest, list } = routeInfo;
+    if (!list.length || best === fastest) return '';
+    const c = list[fastest].counts;
+    const why = [c.closure && 'داخراوی', c.traffic && 'قەرەباڵغی', c.crash && 'ڕووداو', c.checkpoint && 'خاڵی پشکنین'].filter(Boolean);
+    return why.length ? `خێراترین ڕێگا ${why.join(' و ')}ی تێدایە، بۆیە ئەمە باشترە` : '';
+  })();
+
   /* ----- keep floating buttons right above whatever panel is open ----- */
   const rootRef = useRef(null);
   const [panelH, setPanelH] = useState(0);
   const [homeMode, setHomeMode] = useState('normal'); // mini | normal | open
+  const [styleOpen, setStyleOpen] = useState(false); // v60: the map style card (normal / satellite / 3D, light / dark), on every screen
+  useEffect(() => { setStyleOpen(false); }, [sheet]);
   useEffect(() => {
     const root = rootRef.current; if (!root) return;
     const panel = root.querySelector('.kw-sheet, .kw-navbar');
@@ -754,7 +925,7 @@ function App() {
     const ro = new ResizeObserver(apply); ro.observe(panel);
     window.addEventListener('resize', apply);
     return () => { ro.disconnect(); window.removeEventListener('resize', apply); };
-  }, [sheet, homeMode, recents.length, !!nav]); // eslint-disable-line
+  }, [sheet, homeMode, recents.length, favs.length, trips.length, !!nav]); // eslint-disable-line
 
   const osmBusy = useRef(0);
   const [osmState, setOsmState] = useState('');
@@ -812,11 +983,13 @@ function App() {
 
   useEffect(() => { M.current?.setTheme(dark ? 'dark' : 'light'); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; if (!sat) M.current?.setSatellite(false); }, [dark]); // eslint-disable-line
   useEffect(() => { M.current?.setSatellite(sat); if (!sat) M.current?.setTheme(dark ? 'dark' : 'light'); }, [sat]); // eslint-disable-line
+  useEffect(() => { M.current?.set3d(view3d); }, [view3d]);
 
   const dropPin = useCallback(async (p) => {
     if (nav) return;
     navigator.vibrate?.(30);
     setPlace({ name: '…', address: '', pos: p });
+    setSavingFor(null); // v59: a pin dropped while choosing home/work/favourite: the place card's buttons save it
     setRouteSets({ car: null, foot: null });
     setSheet('place');
     const info = await reverseGeocode(p);
@@ -825,12 +998,13 @@ function App() {
     const fix = (x) => (x && x.pos === p && x.name === '…' ? { ...x, ...info, pos: p } : x);
     setPlaces((ps) => ({ home: fix(ps.home), work: fix(ps.work) }));
     setRecents((rs) => rs.map(fix));
+    setFavs((fs) => fs.map((f) => (f.pos === p && f.name === '…' ? { ...f, name: info.name, address: info.address } : f)));
   }, [nav]);
   handlersRef.current = {
     onUserMove: () => { setFollow(false); lastTouch.current = Date.now(); },
     onViewMove: (c) => setViewAt(c),
     onLongPress: dropPin,
-    onRouteClick: (i) => i != null && setRouteIdx(+i),
+    onRouteClick: (i) => i != null && pickRoute(+i),
   };
 
   /* ----- navigation-time derived position (snapped onto the route) ----- */
@@ -861,6 +1035,20 @@ function App() {
 
   // fit preview
   useEffect(() => { if (!nav && sheet === 'routes' && routes.length) M.current?.fitRoutes(routes); }, [routes, nav, sheet]);
+  // v58: time bubbles on the routes, each where that route runs apart from the others
+  useEffect(() => {
+    if (!M.current) return;
+    if (nav || sheet !== 'routes' || routes.length < 2) { M.current.setRouteLabels([]); return; }
+    const spot = (i) => {
+      const r = routes[i]; const total = r.cum[r.cum.length - 1];
+      for (const f of [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82]) {
+        const p = pointAlong(r.coords, r.cum, total * f).p;
+        if (routes.every((o, j) => j === i || distToRoute(p, o) > 120)) return p;
+      }
+      return pointAlong(r.coords, r.cum, total * 0.5).p;
+    };
+    M.current.setRouteLabels(routes.map((r, i) => ({ idx: i, pos: spot(i), text: fmtDuration(r.duration), sub: i === routeInfo.best ? 'باشترین' : '', active: i === routeIdx, best: i === routeInfo.best })));
+  }, [routes, routeIdx, nav, sheet, routeInfo.best]);
   useEffect(() => { if (sheet === 'routes' && mode === 'car' && routes[routeIdx]) checkWeatherRef.current?.(routes[routeIdx]); }, [sheet, mode, routes, routeIdx]);
 
   // cameras + bumps from OpenStreetMap around me (refreshed when I move 8 km or after a week)
@@ -1203,7 +1391,7 @@ function App() {
       try {
         const found = await searchPlaces(q, pos || M.current?.getCenter(), ctrl.signal);
         const qs = skel(q);
-        const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...recents]
+        const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...favs.map((f) => ({ name: f.name, address: f.address || '⭐', pos: f.pos })), ...recents]
           .filter((x) => x && qs && [x.name, x.address].some((t) => skel(t).includes(qs)))
           .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
         setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
@@ -1270,7 +1458,32 @@ function App() {
 
   const removeRecent = (i) => setRecents((rs) => rs.filter((_, k) => k !== i));
 
+  /* ----- v58: favourite places ----- */
+  const favOf = (p) => (p ? favs.find((f) => haversine(f.pos, p.pos) < 30) : null);
+  const addFav = (p, emoji = '⭐') => {
+    if (!p) return;
+    if (favOf(p)) { flash('پێشتر لە دڵخوازەکاندایە'); return; }
+    setFavs((fs) => [...fs, { id: `f${Date.now().toString(36)}`, name: p.name && p.name !== '…' ? p.name : 'شوێنی دڵخواز', emoji, pos: p.pos, address: p.address || '' }].slice(-40));
+    flash('زیاد کرا بۆ دڵخوازەکان ⭐');
+  };
+  const removeFav = (id) => setFavs((fs) => fs.filter((f) => f.id !== id));
+  const renameFav = (f) => {
+    const v = window.prompt('ناوی ئەم شوێنە', f.name);
+    if (v == null || !v.trim()) return;
+    setFavs((fs) => fs.map((x) => (x.id === f.id ? { ...x, name: v.trim().slice(0, 40) } : x)));
+  };
+  const nextEmoji = (f) => setFavs((fs) => fs.map((x) => (x.id === f.id ? { ...x, emoji: FAV_EMOJIS[(FAV_EMOJIS.indexOf(x.emoji) + 1) % FAV_EMOJIS.length] } : x)));
+  const moveFavUp = (i) => setFavs((fs) => { if (i <= 0) return fs; const a = [...fs]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; return a; });
+
+  /* ----- v58: trips for the dashboard (kept on this phone only) ----- */
+  const logTrip = (meters, startedAt) => {
+    if (!(meters > 300)) return;
+    const now = Date.now();
+    setTrips((ts) => [...ts.filter((x) => now - x.t < 60 * 864e5), { t: now, d: Math.round(meters), s: Math.round((now - (startedAt || now)) / 1000) }].slice(-300));
+  };
+
   const openPlace = (p) => {
+    if (savingFor === 'fav') { addFav(p); setSavingFor(null); setSheet('favs'); setQuery(''); return; }
     if (savingFor) {
       setPlaces((ps) => ({ ...ps, [savingFor]: p }));
       flash(savingFor === 'home' ? 'ماڵ پاشەکەوت کرا' : 'شوێنی کار پاشەکەوت کرا');
@@ -1289,13 +1502,18 @@ function App() {
     setRouteSets({ car: 'loading', foot: 'loading' });
     const from = getOrigin();
     setRecents((old) => [{ name: p.name, address: p.address, pos: p.pos }, ...old.filter((x) => haversine(x.pos, p.pos) > 30)].slice(0, 8));
+    manualPick.current = false;
     ['car', 'foot'].forEach((m) => {
       fetchRoutes(from, p.pos, m, vehicle)
-        .then((rs) => setRouteSets((s) => ({ ...s, [m]: rs })))
+        .then((rs) => {
+          setRouteSets((s) => ({ ...s, [m]: rs }));
+          if (m === 'car' && vehicle !== 'truck' && navigator.onLine !== false) {
+            moreRoutes(rs, from, p.pos).then((more) => { if (more) setRouteSets((s) => (s.car === rs ? { ...s, car: more } : s)); });
+          }
+        })
         .catch(() => setRouteSets((s) => ({ ...s, [m]: 'error' })));
     });
   };
-  useEffect(() => { setRouteIdx(0); }, [mode]);
 
   const startNav = (withDemo = false, given = null) => {
     const route = given || routes[routeIdx]; if (!route) return;
@@ -1355,6 +1573,7 @@ function App() {
   }, []); // eslint-disable-line
 
   const stopNav = () => {
+    if (nav && !demo) logTrip(nav.along, nav.startedAt);
     setNav(null); setDemo(false); setRouteSets({ car: null, foot: null }); setPlace(null); setSheet('home'); setFollow(true);
     stopVoice(); M.current?.resetView();
   };
@@ -1399,6 +1618,7 @@ function App() {
     }
     if (haversine(pos, r.coords[r.coords.length - 1]) < cfg.arrive || remaining < cfg.arrive * 0.7) {
       speakNav(['arrive'], voiceOn);
+      if (!demo) logTrip(Math.max(nav.along, snap.along), nav.startedAt);
       setNav(null); setDemo(false); setSheet('arrived'); M.current?.resetView(); return;
     }
     if (snap.dist > cfg.offRoute && !demo) {
@@ -1567,11 +1787,13 @@ function App() {
     const withRoute = fresh || planSent.current.route !== tag;
     const ladder = usableDist(r.mode === 'car' ? (speedNow.current > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : [200, 100]);
     const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: spoken.current, along: n.along || 0, reports: reportsNow.current, alerted: alerted.current });
-    const shape = (p) => { const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '' }; };
-    const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: voiceRouteNow(), along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
+    const bellOnly = soundMode === 'chime';
+    const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '' }; };
+    const vr = voiceRouteNow();
+    const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: vr === 'nav' ? 'media' : vr, along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
     if (withRoute) {
       plan.coords = r.coords;
-      const keys = ['arrive', 'rerouting', ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
+      const keys = bellOnly ? [] : ['arrive', 'rerouting', ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
       plan.clips = await nativeClips(keys);
       if (navNow.current?.route !== r) return; // the route changed while the clips were read
     }
@@ -1588,7 +1810,7 @@ function App() {
     if (nav && voiceOn && !demo) { sendPlanRef.current(true); return; }
     planSent.current.route = '';
     if (navArmed.current) { navArmed.current = false; Promise.resolve(KnNav.stop()).catch(() => {}); }
-  }, [nav?.route, voiceOn, demo]); // eslint-disable-line
+  }, [nav?.route, voiceOn, demo, soundMode, voiceOut]); // eslint-disable-line
   useEffect(() => {
     if (!KnNav) return;
     const onVis = () => {
@@ -1622,33 +1844,74 @@ function App() {
   }, []);
 
   // ----- speed limit of the road I'm on -----
-  const [roadLimits, setRoadLimits] = useState({ at: null, ways: [] });
+  // v58: squares of about 2 km are kept (not only the one I'm in), the square ahead on the route is fetched
+  // early, and on a road with a different limit for each direction the one for my direction is used
+  const limitCache = useRef(new Map()); // cell -> ways
+  const limitTried = useRef(new Map()); // cell -> time of the last try
+  const [limitTick, setLimitTick] = useState(0);
   const limitBusy = useRef(0);
   useEffect(() => {
     if (!pos || !(nav || speed >= 5)) return;
-    const cell = limitCell(pos);
-    if (roadLimits.at === cell) return;
-    if (Date.now() - limitBusy.current < 20000) return;
-    limitBusy.current = Date.now();
-    fetchRoadLimits(pos).then((ways) => setRoadLimits({ at: cell, ways })).catch(() => {});
+    if (Date.now() - limitBusy.current < 8000) return;
+    const want = [pos];
+    if (nav?.route) want.push(pointAlong(nav.route.coords, nav.route.cum, (nav.along || 0) + 1500).p);
+    const p = want.find((q) => { const c = limitCell(q); return !limitCache.current.has(c) && Date.now() - (limitTried.current.get(c) || 0) > 120000; });
+    if (!p) return;
+    const cell = limitCell(p);
+    limitBusy.current = Date.now(); limitTried.current.set(cell, Date.now());
+    fetchRoadLimits(p).then((ways) => {
+      const cache = limitCache.current; cache.set(cell, ways);
+      while (cache.size > 16) cache.delete(cache.keys().next().value);
+      setLimitTick((t) => t + 1);
+    }).catch(() => {});
   }, [pos]); // eslint-disable-line
   const roadLimit = useMemo(() => {
-    if (!pos || !roadLimits.ways.length) return null;
+    if (!pos) return null;
+    const [ci, cj] = limitCell(pos).split(',').map(Number);
     let best = null;
-    for (const w of roadLimits.ways) { const sn = snapToLine(pos, w.coords, w.cum); if (sn.dist < 22 && (!best || sn.dist < best.d)) best = { d: sn.dist, limit: w.limit }; }
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      for (const w of limitCache.current.get(`${ci + a},${cj + b}`) || []) {
+        const sn = snapToLine(pos, w.coords, w.cum);
+        if (sn.dist > 22) continue;
+        const i = Math.min(sn.index, w.coords.length - 2);
+        const segB = w.coords.length > 1 ? bearing(w.coords[i], w.coords[i + 1]) : heading;
+        const diff = Math.abs(angleDiff(heading || 0, segB));
+        const parallel = diff < 35 || diff > 145;
+        const score = sn.dist + (parallel || speed < 8 ? 0 : 15); // a crossing road is less likely than the one I drive on
+        const limit = speed >= 8 ? (diff < 90 ? w.fwd : w.bwd) || w.limit : w.limit;
+        if (!best || score < best.score) best = { score, limit };
+      }
+    }
     return best?.limit || null;
-  }, [pos, roadLimits]);
+  }, [pos, limitTick]); // eslint-disable-line
+  const tol = speedCfg?.tol ?? 5;
   const overCount = useRef(0);
   const lastSpeedWarn = useRef(0);
   useEffect(() => {
     if (!roadLimit || !speed) { overCount.current = 0; return; }
-    if (speed > roadLimit + 5) overCount.current++; else overCount.current = 0;
-    if (overCount.current >= 3 && Date.now() - lastSpeedWarn.current > 60000) {
+    if (speed > roadLimit + tol) overCount.current++; else overCount.current = 0;
+    if (overCount.current >= 3 && Date.now() - lastSpeedWarn.current > 45000) {
       lastSpeedWarn.current = Date.now();
       navigator.vibrate?.([200, 100, 200]);
-      if (voiceOn) say(['speeding'], { chime: 'default' });
+      if (voiceOn && speedCfg?.warn !== false && !(nav && pageQuiet())) say(['speeding'], { chime: 'default' });
     }
   }, [speed, roadLimit]); // eslint-disable-line
+  // v58: a new speed limit is said once in Sorani ("سنووری خێرایی ٦٠") when it has been seen twice in a row
+  const limitSeen = useRef({ v: null, n: 0, said: null, at: 0 });
+  useEffect(() => {
+    const driving = nav ? nav.route.mode === 'car' && !demo : speed >= 20;
+    const L = limitSeen.current;
+    if (!driving) { L.v = null; L.n = 0; if (!nav && speed < 5) L.said = null; return; }
+    if (!roadLimit) return;
+    if (roadLimit === L.v) L.n++; else { L.v = roadLimit; L.n = 1; }
+    if (L.n !== 2 || L.said === roadLimit || Date.now() - L.at < 15000) return;
+    L.said = roadLimit; L.at = Date.now();
+    setLimitPulse(Date.now());
+    if (!voiceOn || speedCfg?.announce === false || (nav && pageQuiet())) return;
+    const k = `limit_${roadLimit}`;
+    if (LIMIT_CLIPS.includes(roadLimit) && hasClip(k)) say([k]);
+    else chime('default'); // not recorded yet: a short bell, and the sign on the screen flashes
+  }, [roadLimit, pos]); // eslint-disable-line
   const shownLimit = nearAlert?.limit || roadLimit;
 
   // ----- nearby categories -----
@@ -1900,7 +2163,7 @@ function App() {
   /* ----- phone "back" gesture / button: go back inside the app instead of closing it ----- */
   const goBack = () => {
     switch (sheet) {
-      case 'search': setSheet('home'); setSavingFor(null); setQuery(''); return true;
+      case 'search': setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); return true;
       case 'along': setSheet('nav'); return true;
       case 'place': setPlace(null); setSheet('home'); return true;
       case 'routes': setRouteSets({ car: null, foot: null }); setSheet(place ? 'place' : 'home'); M.current?.resetView(); return true;
@@ -1909,6 +2172,7 @@ function App() {
       case 'menu': closeMenu(); return true;
       case 'voice': setSheet('menu'); return true;
       case 'saved': setSheet('home'); return true;
+      case 'favs': setSheet('home'); return true;
       case 'arrived': stopNav(); return true;
       case 'nav': flash('بۆ وەستاندنی ڕێنیشاندان دوگمەی ✕ دابگرە', 'warn'); return true;
       default:
@@ -1971,27 +2235,72 @@ function App() {
   // (v46: the second checker that reloaded as soon as no trip was running was removed; the one above now waits
   // until the phone is idle on the home screen, so a search or a report being typed is never thrown away)
 
+  /* ----- v58: dashboard numbers (this phone's own trips) ----- */
+  const dash = useMemo(() => {
+    const now = new Date();
+    const h = now.getHours();
+    const hello = h < 5 ? 'شەو باش' : h < 12 ? 'بەیانی باش' : h < 17 ? 'ڕۆژ باش' : h < 21 ? 'ئێوارە باش' : 'شەو باش';
+    const day = `${WEEKDAYS[now.getDay()]} ${now.getDate()}/${now.getMonth() + 1}`;
+    const since = Date.now() - 7 * 864e5;
+    const week = trips.filter((x) => x.t >= since);
+    const km = week.reduce((a, x) => a + x.d, 0) / 1000;
+    const mins = Math.round(week.reduce((a, x) => a + x.s, 0) / 60);
+    const avg = mins >= 3 ? Math.round(km / (mins / 60)) : 0;
+    return { hello, day, n: week.length, km, mins, avg };
+  }, [trips, clockTick]); // eslint-disable-line
+  const goFav = (f) => planRoute({ id: f.id, name: f.name, address: f.address, pos: f.pos });
+  // v60: the name of the area you are in, for the bar at the top of the home screen (looked up again after ~1 km)
+  const [here, setHere] = useState('');
+  const hereAt = useRef(null);
+  useEffect(() => {
+    if (!pos || nav || !online) return;
+    if (hereAt.current && haversine(hereAt.current, pos) < 1000) return;
+    hereAt.current = pos;
+    reverseGeocode(pos).then((i) => {
+      const parts = (i.address || '').split('، ').filter(Boolean);
+      if (parts.length < 2) return; // nothing found: keep the greeting
+      setHere(parts.slice(Math.max(0, parts.length - 3), parts.length - 1).join('، '));
+    });
+  }, [pos, nav, online]);
+
   /* ---------------- render ---------------- */
   const active = routes[routeIdx];
   const TurnIcon = navInfo ? TURN_ICONS[navInfo.step.icon] || ArrowUp : null;
   const ThenIcon = navInfo?.then ? TURN_ICONS[navInfo.then.icon] || ArrowUp : null;
-  const modeTime = (m) => { const s = routeSets[m]; return Array.isArray(s) ? fmtDuration(s[0].duration) : s === 'loading' ? '…' : s === 'error' ? '—' : ''; };
+  const modeTime = (m) => { const s = routeSets[m]; return Array.isArray(s) && s.length ? fmtDuration(Math.min(...s.map((r) => r.duration))) : s === 'loading' ? '…' : s === 'error' ? '—' : ''; };
 
   return (
     <div ref={rootRef} className={`kw ${dark ? 'dark' : ''} sheet-${sheet}`}>
       <div ref={mapEl} className="kw-map" />
 
-      {(sheet === 'home' || sheet === 'place' || sheet === 'routes') && <button className="kw-round kw-menu-btn" onClick={openMenu} aria-label="مێنیو"><Menu size={24} /></button>}
+      {(sheet === 'place' || sheet === 'routes') && <button className="kw-round kw-menu-btn" onClick={openMenu} aria-label="مێنیو"><Menu size={24} /></button>}
+      {sheet === 'home' && (
+        <div className="kw-topbar">
+          <button className="kw-tb-btn" onClick={openMenu} aria-label="مێنیو"><Menu size={22} /></button>
+          <button className="kw-tb-here" onClick={recenter}><MapPin size={17} /><span dir="auto">{here || dash.hello}</span></button>
+          <button className="kw-tb-btn" onClick={() => setSheet('search')} aria-label="گەڕان"><Search size={21} /></button>
+        </div>
+      )}
 
       {navInfo && (
-        <div className="kw-banner">
-          <div className="kw-banner-main">
-            <div className="kw-turn"><TurnIcon size={44} strokeWidth={2.8} /><b>{fmtDist(navInfo.toNext)}</b></div>
-            <div className="kw-turn-text"><strong>{navInfo.step.text}</strong>{streetName(navInfo.step) && <small dir="auto">{streetName(navInfo.step)}</small>}</div>
+        <div className="kw-navtop">
+          <div className="kw-banner">
+            <div className="kw-banner-main">
+              <button className="kw-banner-menu" onClick={openMenu} aria-label="مێنیو"><Menu size={22} /></button>
+              <div className="kw-turn"><TurnIcon size={44} strokeWidth={2.8} /><b>{fmtDist(navInfo.toNext)}</b></div>
+              <div className="kw-turn-text"><strong>{navInfo.step.text}</strong>{streetName(navInfo.step) && <small dir="auto">{streetName(navInfo.step)}</small>}</div>
+            </div>
+            {navInfo.then && <div className="kw-then">پاشان <ThenIcon size={18} /></div>}
+            {navInfo.lanes && (
+              <div className="kw-lanes" dir="ltr">{navInfo.lanes.map((l, i) => <span key={i} className={l.valid ? 'on' : ''}>{laneGlyph(l.indications)}</span>)}</div>
+            )}
           </div>
-          {navInfo.then && <div className="kw-then">پاشان <ThenIcon size={18} /></div>}
-          {navInfo.lanes && (
-            <div className="kw-lanes" dir="ltr">{navInfo.lanes.map((l, i) => <span key={i} className={l.valid ? 'on' : ''}>{laneGlyph(l.indications)}</span>)}</div>
+          {sheet === 'nav' && (
+            <div className="kw-nav-side">
+              <button className={`kw-round kw-snd-${soundMode}`} onClick={nextSound} aria-label="دەنگ">{soundMode === 'voice' ? <Volume2 size={21} /> : soundMode === 'chime' ? <Bell size={20} /> : <VolumeX size={21} />}</button>
+              <button className="kw-round" onClick={() => setStyleOpen(true)} aria-label="شێوازی نەخشە"><Layers size={21} /></button>
+              <button className="kw-round" onClick={() => { setAlong({ cat: null, list: null }); setSheet('along'); }} aria-label="گەڕان بەدرێژایی ڕێگا"><Search size={20} /></button>
+            </div>
           )}
         </div>
       )}
@@ -2032,16 +2341,31 @@ function App() {
       {(sheet === 'home' || sheet === 'nav' || sheet === 'place' || sheet === 'routes') && (
         <>
           <div className="kw-fabs-left">
-            {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className="kw-sign big">{shownLimit}</div>}
-            {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + 5 : 120) ? 'over' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
-            {!nav && <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>}
+            {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div key={limitPulse} className={`kw-sign big ${limitPulse && Date.now() - limitPulse < 4000 ? 'pulse' : ''}`}>{shownLimit}</div>}
+            {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + tol : 120) ? 'over' : shownLimit && speed > shownLimit - 3 ? 'near' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
+            {sheet !== 'nav' && <button className={`kw-round kw-layers-btn ${styleOpen ? 'on' : ''}`} onClick={() => setStyleOpen(!styleOpen)} aria-label="شێوازی نەخشە"><Layers size={22} /></button>}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
           {(sheet === 'home' || sheet === 'nav') && (
             <button className="kw-report-fab" onClick={() => { setReportType(null); setSheet('report'); }} aria-label="ڕاپۆرت"><AlertTriangle size={26} strokeWidth={2.4} /></button>
           )}
-          {nav && <button className="kw-round kw-voice-btn" onClick={() => { setVoiceOn(!voiceOn); flash(voiceOn ? 'دەنگ کوژایەوە' : 'دەنگ چالاک کرا'); }}>{voiceOn ? <Volume2 size={21} /> : <VolumeX size={21} />}</button>}
         </>
+      )}
+
+      {styleOpen && (sheet === 'home' || sheet === 'nav' || sheet === 'place' || sheet === 'routes') && (
+        <div className="kw-style-bg" onClick={() => setStyleOpen(false)}>
+          <div className="kw-style-pop" onClick={(e) => e.stopPropagation()}>
+            <div className="kw-style-head"><b>شێوازی نەخشە</b><button className="kw-icon" onClick={() => setStyleOpen(false)} aria-label="داخستن"><X size={18} /></button></div>
+            <div className="kw-style-grid">
+              <button className={`kw-style-tile ${!sat ? 'on' : ''}`} onClick={() => setSat(false)}><i className="pv-map"><MapIcon size={22} /></i><span>ئاسایی</span></button>
+              <button className={`kw-style-tile ${sat ? 'on' : ''}`} onClick={() => setSat(true)}><i className="pv-sat"><Satellite size={22} /></i><span>ساتەلایت</span></button>
+              <button className={`kw-style-tile ${view3d ? 'on' : ''}`} onClick={() => setView3d(!view3d)}><i className="pv-3d"><b>3D</b></i><span>{view3d ? '3D چالاکە' : 'سێ ڕەهەندی'}</span></button>
+            </div>
+            <div className="kw-style-row"><span>{dark ? <Moon size={17} /> : <Sun size={17} />} ڕووکار</span>
+              <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div>
+            </div>
+          </div>
+        </div>
       )}
 
       {sheet === 'home' && (
@@ -2055,10 +2379,35 @@ function App() {
             <button className="kw-searchbar-btn" onClick={() => setSheet('search')}><Search size={22} /><span>بۆ کوێ دەچیت؟</span></button>
             {sttOn && <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>}
           </div>
-          {homeMode !== 'mini' && <div className="kw-shortcuts">
-            <Shortcut icon={House} label="ماڵ" place={places.home} onGo={(p) => planRoute({ ...p, name: 'ماڵ' })} onSet={() => { setSavingFor('home'); setSheet('search'); }} />
-            <Shortcut icon={Briefcase} label="کار" place={places.work} onGo={(p) => planRoute({ ...p, name: 'کار' })} onSet={() => { setSavingFor('work'); setSheet('search'); }} />
-          </div>}
+          {/* v60: favourites always shown, with their own title, also when the panel is small */}
+          <div className="kw-favs-head">
+            <b><Star size={15} fill="currentColor" /> شوێنە دڵخوازەکان</b>
+            <button onClick={() => setSheet('favs')}>{favs.length ? `هەمووی (${favs.length})` : 'ڕێکخستن'}</button>
+          </div>
+          <div className="kw-favs-strip">
+            <FavTile emoji={<House size={20} />} label="ماڵ" sub={places.home ? places.home.name : 'دیاری بکە'} empty={!places.home} onClick={() => (places.home ? planRoute({ ...places.home, name: 'ماڵ' }) : (setSavingFor('home'), setSheet('search')))} />
+            <FavTile emoji={<Briefcase size={20} />} label="کار" sub={places.work ? places.work.name : 'دیاری بکە'} empty={!places.work} onClick={() => (places.work ? planRoute({ ...places.work, name: 'کار' }) : (setSavingFor('work'), setSheet('search')))} />
+            {favs.map((f) => <FavTile key={f.id} emoji={f.emoji} label={f.name} sub={pos ? fmtDist(haversine(pos, f.pos)) : ''} onClick={() => goFav(f)} />)}
+            <FavTile emoji={<Plus size={20} />} label="زیادکردن" sub="شوێنی دڵخواز" empty onClick={() => { setSavingFor('fav'); setSheet('search'); }} />
+          </div>
+          {homeMode !== 'mini' && (
+            <>
+              <div className="kw-dash-greet"><b>{dash.hello}</b><small>{dash.day}</small>{homeMode === 'normal' && dash.n > 0 && <small className="kw-dash-week">ئەم هەفتەیە: {dash.n} گەشت · {dash.km.toFixed(dash.km < 10 ? 1 : 0)} کم</small>}</div>
+              <div className="kw-dash-cats">
+                {CATEGORIES.map((c) => (
+                  <button key={c.id} className={catBusy === c.id ? 'busy' : ''} onClick={() => { searchCategory(c); setSheet('search'); }}><span>{c.emoji}</span>{c.label}</button>
+                ))}
+              </div>
+              {homeMode === 'open' && (
+                <div className="kw-dash-stats">
+                  <div><b>{dash.n}</b><small>گەشت لەم هەفتەیەدا</small></div>
+                  <div><b>{dash.km.toFixed(dash.km < 10 ? 1 : 0)}</b><small>کیلۆمەتر</small></div>
+                  <div><b>{dash.mins < 60 ? dash.mins : (dash.mins / 60).toFixed(1)}</b><small>{dash.mins < 60 ? 'خولەک لە ڕێگا' : 'کاتژمێر لە ڕێگا'}</small></div>
+                  <div><b>{dash.avg || '—'}</b><small>مامناوەندی خێرایی</small></div>
+                </div>
+              )}
+            </>
+          )}
           {savedRoutes.length > 0 && (
             <button className={`kw-offline-btn kw-saved-open ${online ? '' : 'alert'}`} onClick={() => setSheet('saved')}>
               <Download size={16} /> {online ? `ڕێگا پاشەکەوتکراوەکان (${savedRoutes.length})` : `ئینتەرنێت نییە — ڕێگا پاشەکەوتکراوەکانت لێرەن (${savedRoutes.length})`}
@@ -2101,11 +2450,36 @@ function App() {
         </div>
       )}
 
+      {sheet === 'favs' && (
+        <div className="kw-full">
+          <div className="kw-full-head">
+            <button className="kw-icon" onClick={() => setSheet('home')} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
+            <b className="kw-full-title">شوێنە دڵخوازەکان</b>
+          </div>
+          <div className="kw-full-body">
+            <button className="kw-offline-btn" onClick={() => { setSavingFor('fav'); setSheet('search'); }}><Plus size={16} /> زیادکردنی شوێنی دڵخواز</button>
+            {favs.length === 0 && <p className="kw-hint">هێشتا هیچ شوێنێکی دڵخوازت نییە. لە پەڕەی هەر شوێنێک ⭐ دابگرە.</p>}
+            {favs.length > 0 && <p className="kw-hint">ئایکۆنەکە دابگرە بۆ گۆڕینی، ✏️ بۆ گۆڕینی ناو، ⬆ بۆ پێشخستن. ئەمانە تەنها لەسەر ئەم مۆبایلە پاشەکەوت دەکرێن.</p>}
+            {favs.map((f, i) => (
+              <div key={f.id} className="kw-row kw-row-del kw-fav-row">
+                <button className="kw-fav-emoji" onClick={() => nextEmoji(f)} aria-label="گۆڕینی ئایکۆن">{f.emoji}</button>
+                <button className="kw-row-main" onClick={() => goFav(f)}>
+                  <span className="kw-row-txt"><b>{f.name}</b><small>{f.address || (pos ? fmtDist(haversine(pos, f.pos)) : '')}</small></span>
+                </button>
+                <button className="kw-row-x" onClick={() => renameFav(f)} aria-label="گۆڕینی ناو"><Pencil size={17} /></button>
+                {i > 0 && <button className="kw-row-x" onClick={() => moveFavUp(i)} aria-label="پێشخستن"><MoveUp size={17} /></button>}
+                <button className="kw-row-x" onClick={() => removeFav(f.id)} aria-label="سڕینەوە"><Trash2 size={17} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {sheet === 'search' && (
         <div className="kw-full">
           <div className="kw-full-head">
-            <button className="kw-icon" onClick={() => { setSheet('home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
-            <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
+            <button className="kw-icon" onClick={() => { setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
+            <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
               {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')}><X size={17} /></button> : sttOn ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={voiceSearch}><Mic size={18} /></button> : null}
             </div>
           </div>
@@ -2124,6 +2498,15 @@ function App() {
                 ))}
               </div>
             )}
+            {savingFor === 'fav' && !query && <p className="kw-hint">شوێنێک بگەڕێ، یان پەنجە لەسەر نەخشە ڕابگرە و پاشان ⭐ دابگرە.</p>}
+            {!query && !savingFor && favs.length > 0 && <div className="kw-list-title">⭐ دڵخوازەکان</div>}
+            {!query && !savingFor && favs.map((f) => (
+              <button key={f.id} className="kw-row" onClick={() => openPlace({ id: f.id, name: f.name, address: f.address, pos: f.pos })}>
+                <span className="kw-row-ic fav">{f.emoji}</span>
+                <span className="kw-row-txt"><b>{f.name}</b><small>{f.address}</small></span>
+                {pos && <span className="kw-row-dist">{fmtDist(haversine(pos, f.pos))}</span>}
+              </button>
+            ))}
             {!query && !savingFor && recents.map((r, i) => (
               <div key={'r' + i} className="kw-row kw-row-del">
                 <button className="kw-row-main" onClick={() => openPlace(r)}>
@@ -2133,7 +2516,7 @@ function App() {
                 <button className="kw-row-x" onClick={() => removeRecent(i)} aria-label="سڕینەوە"><Trash2 size={18} /></button>
               </div>
             ))}
-            {query.trim().length >= 2 && !searching && results.length === 0 && <p className="kw-hint">هیچ ئەنجامێک نییە. بە ئینگلیزی یان عەرەبی تاقی بکەرەوە.</p>}
+            {query.trim().length >= 2 && !searching && results.length === 0 && <p className="kw-hint">{navigator.onLine === false && !offlinePlacesReady() ? 'ئینتەرنێت نییە. کاتێک گەڕایەوە دووبارە بگەڕێ.' : 'هیچ ئەنجامێک نییە. بە ئینگلیزی یان عەرەبی تاقی بکەرەوە.'}</p>}
           </div>
         </div>
       )}
@@ -2149,6 +2532,7 @@ function App() {
           <div className="kw-actions">
             <button onClick={() => { setPlaces((ps) => ({ ...ps, home: place })); flash('وەک ماڵ پاشەکەوت کرا'); }}><House size={18} />ماڵ</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, work: place })); flash('وەک کار پاشەکەوت کرا'); }}><Briefcase size={18} />کار</button>
+            {(() => { const f = favOf(place); return <button className={`kw-star ${f ? 'on' : ''}`} onClick={() => (f ? (removeFav(f.id), flash('لە دڵخوازەکان لابرا')) : addFav(place))}><Star size={18} fill={f ? 'currentColor' : 'none'} />{f ? 'دڵخوازە' : 'دڵخواز'}</button>; })()}
             <button onClick={() => { const nm = place.name && place.name !== '…' ? place.name : ''; const url = placeLink(place.pos, nm); const text = `📍 ${nm || 'شوێن'}\n${url}`; if (navigator.share) navigator.share({ title: nm || 'Kurd Nakhsha', text }).catch(() => {}); else { navigator.clipboard?.writeText(text); flash('لینک کۆپی کرا — بینێرە بۆ هاوڕێکەت'); } }}><Share2 size={18} />ناردن</button>
           </div>
         </div>
@@ -2160,18 +2544,42 @@ function App() {
           <div className="kw-routes-head"><button className="kw-icon" onClick={() => { setRouteSets({ car: null, foot: null }); setSheet(place ? 'place' : 'home'); M.current?.resetView(); }}><X size={20} /></button><div><small>بۆ</small><b>{place?.name}</b></div></div>
           <div className="kw-modes">
             {Object.entries(MODES).map(([k, m]) => (
-              <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}><m.Icon size={19} /><span>{m.label}</span><b>{modeTime(k)}</b></button>
+              <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}><i><m.Icon size={20} /></i><span>{m.label}</span><b>{modeTime(k)}</b></button>
             ))}
           </div>
+          {active && (
+            <div className="kw-nb-panel kw-rs-sum">
+              <div className="kw-nb-side"><small>کات</small><b>{fmtDuration(active.duration)}</b><em>گەیشتن {fmtClock(new Date(Date.now() + active.duration * 1000))}</em></div>
+              <button className="kw-nb-center kw-rs-go" onClick={() => startNav(false)} aria-label="ئێستا بڕۆ"><Navigation size={24} /><span>بڕۆ</span></button>
+              <div className="kw-nb-side"><small>دووری</small><b>{fmtDist(active.distance)}</b><em>{routes.length > 1 ? `${routes.length} ڕێگا` : 'ڕێگای پێشنیارکراو'}</em></div>
+            </div>
+          )}
           {routesLoading && <div className="kw-loading"><LoaderCircle className="spin" size={22} /> دۆزینەوەی باشترین ڕێگا…</div>}
           {routeSets[mode] === 'error' && <p className="kw-hint">ڕێگا نەدۆزرایەوە. دووبارە هەوڵ بدەرەوە.</p>}
-          {routes.map((r, i) => (
-            <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''}`} onClick={() => setRouteIdx(i)}>
-              <div className="kw-route-main"><b>{fmtDuration(r.duration)}</b><span>{fmtDist(r.distance)}</span></div>
-              <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}{i === 0 && routes.length > 1 && <em>خێراترین</em>}</div>
-              <div className="kw-route-eta">گەیشتن {fmtClock(new Date(Date.now() + r.duration * 1000))}</div>
-            </button>
-          ))}
+          {routes.length > 1 && <p className="kw-routes-count">{routes.length} ڕێگا دۆزرایەوە، باشترینیان هەڵبژێردرا{bestReason ? `. ${bestReason}` : ''}</p>}
+          {routes.map((r, i) => {
+            const info = routeInfo.list[i] || { counts: {} };
+            const fastest = routes[routeInfo.fastest];
+            const extra = fastest && i !== routeInfo.fastest ? Math.round((r.duration - fastest.duration) / 60) : 0;
+            const multi = routes.length > 1;
+            return (
+              <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''} ${multi && i === routeInfo.best ? 'best' : ''}`} onClick={() => pickRoute(i)}>
+                <div className="kw-route-main"><b>{fmtDuration(r.duration)}</b><span>{fmtDist(r.distance)}</span>{extra > 0 && <small className="kw-route-extra">+{extra} خولەک</small>}</div>
+                <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}</div>
+                {multi && (
+                  <div className="kw-route-tags">
+                    {i === routeInfo.best && <em className="t-best">⭐ باشترین</em>}
+                    {i === routeInfo.fastest && <em className="t-fast">خێراترین</em>}
+                    {i === routeInfo.shortest && <em className="t-short">کورتترین</em>}
+                  </div>
+                )}
+                {Object.keys(info.counts).length > 0 && (
+                  <div className="kw-route-reports">{Object.entries(info.counts).map(([t, n]) => <span key={t} title={reportById[t]?.label} style={{ color: reportById[t]?.color }}>{reportById[t]?.label} {n > 1 ? `×${n}` : ''}</span>)}</div>
+                )}
+                <div className="kw-route-eta">گەیشتن {fmtClock(new Date(Date.now() + r.duration * 1000))}</div>
+              </button>
+            );
+          })}
           {active && weather && <p className="kw-weather">ئاگاداربە لەسەر ئەم ڕێگایە: {weather}</p>}
           {active && mode === 'car' && (
             <button className="kw-offline-btn" onClick={() => saveRouteMap(active)}><Download size={16} /> نەخشەی ئەم ڕێگایە بۆ بێ ئینتەرنێت پاشەکەوت بکە</button>
@@ -2186,20 +2594,20 @@ function App() {
       )}
 
       {sheet === 'nav' && navInfo && (
-        <div className="kw-navbar">
-          <button className="kw-stop" onClick={stopNav} aria-label="وەستان"><X size={22} /></button>
-          <div className="kw-nav-stats" onClick={showOverview} title="بینینی هەموو ڕێگاکە">
-            <div><b>{fmtClock(navInfo.eta)}</b><small>گەیشتن</small></div>
-            <div><b>{fmtDuration(navInfo.remainingSec)}</b><small>ماوە</small></div>
-            <div><b>{fmtDist(navInfo.remaining)}</b><small>دووری</small></div>
+        <div className="kw-navbar kw-nb">
+          {/* v60: time · round button (whole route) · distance, like the new design; tools and the red stop below */}
+          <div className="kw-nb-panel">
+            <button className="kw-nb-side" onClick={showOverview}><small>کات</small><b>{fmtDuration(navInfo.remainingSec)}</b><em>گەیشتن {fmtClock(navInfo.eta)}</em></button>
+            <button className="kw-nb-center" onClick={showOverview} aria-label="بینینی هەموو ڕێگاکە"><Route size={26} /></button>
+            <button className="kw-nb-side" onClick={showOverview}><small>دووری</small><b>{fmtDist(navInfo.remaining)}</b><em dir="auto">{place?.name ? `بۆ ${place.name}` : 'ماوە'}</em></button>
           </div>
-          <div className="kw-nav-tools">
-            <button className="kw-icon" onClick={() => { setAlong({ cat: null, list: null }); setSheet('along'); }} aria-label="گەڕان بەدرێژایی ڕێگا"><Search size={20} /></button>
-            <button className="kw-icon" onClick={shareEta} aria-label="ناردنی کاتی گەیشتن"><Share2 size={20} /></button>
-            <button className="kw-icon" onClick={openMenu} aria-label="مێنیو"><Menu size={21} /></button>
+          <div className="kw-nb-row">
+            <button className="kw-nb-ic" onClick={shareEta} aria-label="ناردنی کاتی گەیشتن"><Share2 size={20} /></button>
+            <button className="kw-nb-ic" onClick={() => setStyleOpen(true)} aria-label="شێوازی نەخشە"><Layers size={20} /></button>
+            <button className="kw-nb-ic" onClick={openMenu} aria-label="مێنیو"><MoreHorizontal size={22} /></button>
+            <button className="kw-stop" onClick={stopNav} aria-label="وەستان"><X size={22} /></button>
           </div>
           {demo && <span className="kw-demo-tag">تاقیکردنەوە</span>}
-          {nav?.route && <span className="kw-nav-dest">بۆ {place?.name || 'شوێنی مەبەست'}</span>}
         </div>
       )}
 
@@ -2275,6 +2683,20 @@ function App() {
             <div className="kw-setting"><span>{dark ? <Moon size={19} /> : <Sun size={19} />} ڕووکاری نەخشە</span>
               <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div>
             </div>
+            <div className="kw-setting"><span><Box size={19} /> شێوەی نەخشە</span>
+              <div className="kw-seg">{[[false, 'ئاسایی'], [true, '3D']].map(([k, l]) => <button key={l} className={view3d === k ? 'on' : ''} onClick={() => { setView3d(k); }}>{l}</button>)}</div>
+            </div>
+            <div className="kw-setting"><span><Layers size={19} /> وێنەی نەخشە</span>
+              <div className="kw-seg">{[[false, 'نەخشە'], [true, 'ساتەلایت']].map(([k, l]) => <button key={l} className={sat === k ? 'on' : ''} onClick={() => setSat(k)}>{l}</button>)}</div>
+            </div>
+            <button className="kw-setting" onClick={() => { closeMenu(); setSheet('favs'); }}><span><Star size={19} /> شوێنە دڵخوازەکان</span><small>{favs.length ? `${favs.length} شوێن` : 'هیچ نییە'}</small></button>
+            <div className="kw-setting kw-speed-set"><span><Gauge size={19} /> سنووری خێرایی</span>
+              <button className="kw-speed-opt" onClick={() => setSpeedCfg((c) => ({ ...c, announce: c.announce === false }))}><small>گوتنی سنووری نوێ بە دەنگ</small><i className={`kw-switch ${speedCfg.announce !== false ? 'on' : ''}`} /></button>
+              <button className="kw-speed-opt" onClick={() => setSpeedCfg((c) => ({ ...c, warn: c.warn === false }))}><small>ئاگادارکردنەوە کاتێک خێراتر دەڕۆیت</small><i className={`kw-switch ${speedCfg.warn !== false ? 'on' : ''}`} /></button>
+              <div className="kw-speed-opt"><small>ئاگادارکردنەوە دوای</small>
+                <div className="kw-seg">{[0, 5, 10].map((t) => <button key={t} className={(speedCfg.tol ?? 5) === t ? 'on' : ''} onClick={() => setSpeedCfg((c) => ({ ...c, tol: t }))}>{t ? `+${t}` : 'یەکسەر'}</button>)}</div>
+              </div>
+            </div>
             <div className="kw-setting kw-vehicle-row"><span><Car size={19} /> ئایکۆنی ئۆتۆمبێل</span>
               <div className="kw-vehicles">
                 {Object.entries(VEHICLES).map(([k, v]) => (
@@ -2297,7 +2719,15 @@ function App() {
             <button className="kw-setting" onClick={() => setSheet('saved')}><span><Download size={19} /> ڕێگا پاشەکەوتکراوەکان</span><small>{savedRoutes.length ? `${savedRoutes.length} ڕێگا` : 'هیچ نییە'}</small></button>
             {NATIVE && <React.Suspense fallback={null}><OfflineMap native={NATIVE} flash={flash} nav={!!nav} onOldApp={openApkDownload} /></React.Suspense>}
             <button className="kw-setting" onClick={() => setSheet('voice')}><span><AudioLines size={19} /> دەنگی کوردی</span><small>{voiceInfo.ready}/{voiceInfo.total} ئامادەیە</small></button>
-            <button className="kw-setting" onClick={() => setVoiceOn(!voiceOn)}><span>{voiceOn ? <Volume2 size={19} /> : <VolumeX size={19} />} ڕێنمایی دەنگی</span><i className={`kw-switch ${voiceOn ? 'on' : ''}`} /></button>
+            <div className="kw-setting"><span>{soundMode === 'voice' ? <Volume2 size={19} /> : soundMode === 'chime' ? <Bell size={19} /> : <VolumeX size={19} />} ڕێنمایی دەنگی</span>
+              <div className="kw-seg">{[['voice', 'قسە'], ['chime', 'تەنها زەنگ'], ['off', 'بێدەنگ']].map(([k, l]) => <button key={k} className={soundMode === k ? 'on' : ''} onClick={() => setSoundMode(k)}>{l}</button>)}</div>
+            </div>
+            {KnAudio && (
+              <div className="kw-setting kw-voice-out"><span><Waves size={19} /> دەنگ لە ئۆتۆمبێل (بلوتوس)</span>
+                <div className="kw-seg">{[['nav', 'وەک مۆسیقا'], ['auto', 'وەک تەلەفون']].map(([k, l]) => <button key={k} className={voiceOut === k ? 'on' : ''} onClick={() => setVoiceOut(k)}>{l}</button>)}</div>
+                <small>{voiceOut === 'nav' ? 'مۆسیقا یان ڕادیۆی بلوتوس تەنها کز دەبێت و ناوەستێت.' : 'ئەگەر ئۆتۆمبێلەکەت لەسەر ڕادیۆ (FM) بێت و دەنگی مۆبایل نەیەت، ئەمە هەڵبژێرە.'}</small>
+              </div>
+            )}
             <button className="kw-setting" onClick={() => { setSavingFor('home'); setSheet('search'); }}><span><House size={19} /> گۆڕینی ماڵ</span><small>{places.home?.name || 'دیارینەکراوە'}</small></button>
             <button className="kw-setting" onClick={() => { setSavingFor('work'); setSheet('search'); }}><span><Briefcase size={19} /> گۆڕینی کار</span><small>{places.work?.name || 'دیارینەکراوە'}</small></button>
             {isAdmin && (
@@ -2354,7 +2784,7 @@ function App() {
                   <span className="kw-wa-ic"><MessageCircle size={22} /><Phone size={10} /></span>
                   <span>WhatsApp</span>
                 </a>
-                <small className="kw-ver" dir="ltr">v.{SHOWN_VERSION}</small>
+                <small className="kw-ver" dir="ltr">v.{SHOWN_VERSION} · web {APP_VERSION}</small>
               </div>
             </div>
 
@@ -2364,11 +2794,11 @@ function App() {
 
       {sheet === 'voice' && <VoiceStudio onClose={() => setSheet('menu')} flash={flash} />}
 
-      <div className={`kw-attr ${attrVisible || sat ? '' : 'hide'}`} dir="ltr">© OpenStreetMap{sat ? ' · Imagery © Esri, Maxar' : ''}</div>
+      <div className={`kw-attr ${attrVisible || sat ? '' : 'hide'}`} dir="ltr">© OpenStreetMap{sat ? ' · Imagery © Esri, Maxar' : ''}{online ? ' · Terrain: Mapzen, USGS' : ''}</div>
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
-      {newsSeen !== 'offline-1' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
+      {newsSeen !== 'offline-1' && newsSeen !== 'v58' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('offline-1')}>
           <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
@@ -2388,6 +2818,24 @@ function App() {
               {NATIVE && newsOldApp && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openApkDownload(); }}>نوێکردنەوەی ئەپ</button>}
               {!NATIVE && <a className="kw-news-go" href="/download.html" onClick={() => setNewsSeen('offline-1')}>دابەزاندنی ئەپ</a>}
               <button className="kw-news-later" onClick={() => setNewsSeen('offline-1')}>دواتر</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {newsSeen === 'offline-1' && !nav && sheet === 'home' && (
+        <div className="kw-news-bg" onClick={() => setNewsSeen('v58')}>
+          <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="kw-news-badge">✨ نوێ</div>
+            <h3>Kurd Nakhsha نوێ بووەوە</h3>
+            <ul>
+              <li>⭐ شوێنە دڵخوازەکانت لە سەرەوەی پەڕەکەن، بە یەک دەست لێدان ڕێگا دەدۆزیتەوە</li>
+              <li>🛣️ تا ٣ ڕێگا پیشان دەدرێت، باشترینیان خۆکار هەڵدەبژێردرێت</li>
+              <li>🚦 سنووری خێرایی ڕێگاکە دەبینیت و بە دەنگ پێت دەگوترێت</li>
+              <li>⛰️ چیاکان دیارترن، و دوگمەی 3D بینای سێ ڕەهەندی پیشان دەدات</li>
+            </ul>
+            <div className="kw-news-btns">
+              <button className="kw-news-go" onClick={() => { setNewsSeen('v58'); setView3d(true); }}>3D تاقی بکەرەوە</button>
+              <button className="kw-news-later" onClick={() => setNewsSeen('v58')}>باشە</button>
             </div>
           </div>
         </div>
@@ -2436,6 +2884,16 @@ function swipeToClose(close) {
       x0 = null;
     },
   };
+}
+
+function FavTile({ emoji, label, sub, empty, onClick }) {
+  return (
+    <button className={`kw-fav ${empty ? 'empty' : ''}`} onClick={onClick}>
+      <span className="kw-fav-ic">{emoji}</span>
+      <b>{label}</b>
+      {sub && <small>{sub}</small>}
+    </button>
+  );
 }
 
 function Shortcut({ icon: Icon, label, place, onGo, onSet }) {
