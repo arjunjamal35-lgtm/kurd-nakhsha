@@ -47,7 +47,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '58'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '59'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 11; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -448,24 +448,58 @@ async function fetchValhallaAlts(from, to) {
   return fixGeometry(d);
 }
 const withTimeout = (job, ms) => Promise.race([job, new Promise((res) => setTimeout(() => res(null), ms))]);
+// v59: fast "how far is this point from the route" for long routes. The route's pieces are put in squares of
+// about 300 m once, so a point is only compared with the few pieces near it (v58 compared it with the whole
+// route, which froze the phone on long routes with many reports or cameras on the way)
+const RG = 0.003;
+const routeGrids = new WeakMap();
+function routeGrid(r) {
+  let g = routeGrids.get(r);
+  if (g) return g;
+  g = new Map();
+  const c = r.coords;
+  for (let i = 0; i < c.length - 1; i++) {
+    const a = c[i], b = c[i + 1];
+    const i0 = Math.floor(Math.min(a[0], b[0]) / RG), i1 = Math.floor(Math.max(a[0], b[0]) / RG);
+    const j0 = Math.floor(Math.min(a[1], b[1]) / RG), j1 = Math.floor(Math.max(a[1], b[1]) / RG);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 400) continue; // a broken piece hundreds of km long: skip it
+    for (let x = i0; x <= i1; x++) for (let y = j0; y <= j1; y++) { const k = `${x},${y}`; const l = g.get(k); if (l) l.push(i); else g.set(k, [i]); }
+  }
+  routeGrids.set(r, g);
+  return g;
+}
+// metres from p to the route, or Infinity when it is further than about 300 m
+function distToRoute(p, r) {
+  const g = routeGrid(r);
+  const ci = Math.floor(p[0] / RG), cj = Math.floor(p[1] / RG);
+  const kx = 111320 * Math.cos((p[0] * Math.PI) / 180), ky = 110540;
+  let best = Infinity;
+  const seen = new Set();
+  for (let x = ci - 1; x <= ci + 1; x++) for (let y = cj - 1; y <= cj + 1; y++) {
+    for (const i of g.get(`${x},${y}`) || []) {
+      if (seen.has(i)) continue; seen.add(i);
+      const a = r.coords[i], b = r.coords[i + 1];
+      const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, bx = (b[1] - p[1]) * kx, by = (b[0] - p[0]) * ky;
+      const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+      const t = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
 // share of route b (0..1) that runs on top of route a
 function overlapShare(a, b) {
   const total = b.cum[b.cum.length - 1];
   const n = Math.min(120, Math.max(8, Math.round(total / 300)));
   let same = 0;
-  for (let k = 0; k <= n; k++) {
-    const p = pointAlong(b.coords, b.cum, (total * k) / n).p;
-    const sn = snapToLine(p, a.coords, a.cum, 0);
-    if (sn.dist < 40) same++;
-  }
+  for (let k = 0; k <= n; k++) if (distToRoute(pointAlong(b.coords, b.cum, (total * k) / n).p, a) < 40) same++;
   return same / (n + 1);
 }
 
 // v46: `via` = stops on the way (e.g. a petrol station picked from "search along the route")
 async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) {
   let data = null, truck = false;
-  const altJob = mode === 'car' && vehicle !== 'truck' && !via.length && navigator.onLine !== false
-    ? fetchValhallaAlts(from, to).catch(() => null) : null;
   // v53: no internet and the roads of Iraq are on the phone: work the route out on the phone
   if (navigator.onLine === false && offlineRoadsReady()) {
     try { ({ data, truck } = await fetchOfflineData(from, to, mode, vehicle, via)); } catch { /* try the servers anyway */ }
@@ -486,14 +520,17 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
   if (!data && navigator.onLine !== false && offlineRoadsReady()) {
     try { ({ data, truck } = await fetchOfflineData(from, to, mode, vehicle, via)); } catch { /* nothing more to try */ }
   }
-  // v58: fewer than 3 routes: add the other router's routes that really go another way
-  let extra = [];
-  if (altJob) {
-    const alt = await withTimeout(altJob, data ? 6000 : 12000);
-    if (alt?.routes?.length) { if (!data) data = alt; else if (data.routes.length < 3) extra = alt.routes; }
+  // v59: OSRM failed: the other router (Valhalla) is the last try for a car
+  if (!data && mode === 'car' && navigator.onLine !== false) {
+    const alt = await withTimeout(fetchValhallaAlts(from, to).catch(() => null), 15000);
+    if (alt?.routes?.length) data = alt;
   }
   if (!data) throw new Error('route');
-  const built = [...data.routes, ...extra].map((rt, i) => {
+  return buildRoutes(data.routes, mode, truck, via);
+}
+
+function buildRoutes(list, mode, truck, via = []) {
+  const built = list.map((rt, i) => {
     const coords = rt.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
     const cum = cumulative(coords);
     let hint = 0;
@@ -518,6 +555,23 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
     out.push(r);
   }
   return out.map((r, i) => ({ ...r, id: i }));
+}
+
+// v59: more choice, asked for AFTER the first routes are on the screen (v58 made people wait for it).
+// Returns the old routes (the very same objects, so the one picked stays picked) plus up to 3 in all, or null.
+async function moreRoutes(base, from, to) {
+  if (base.length >= 3) return null;
+  const alt = await withTimeout(fetchValhallaAlts(from, to).catch(() => null), 15000);
+  if (!alt?.routes?.length) return null;
+  let extra;
+  try { extra = buildRoutes(alt.routes, 'car', false); } catch { return null; }
+  const out = [...base];
+  for (const r of extra) {
+    if (out.length >= 3) break;
+    if (out.some((a) => overlapShare(a, r) > 0.85)) continue;
+    out.push({ ...r, id: out.length });
+  }
+  return out.length > base.length ? out : null;
 }
 
 /* ---------------- a stretch of road around a point (for traffic reports) ---------------- */
@@ -793,9 +847,12 @@ function App() {
   }, [myReports, shipped, hidden, osmHaz, osmOn, cloud, removed, edits, clockTick]); // eslint-disable-line
 
   /* ----- v58: what is on every route, and which one is best ----- */
+  const showingRoutes = !nav && sheet === 'routes';
   const routeInfo = useMemo(() => {
-    if (!routes.length) return { list: [], best: 0, fastest: 0, shortest: 0 };
-    const rel = liveReports.filter((r) => ROUTE_PENALTY[r.type] != null);
+    if (!routes.length || !showingRoutes) return { list: [], best: 0, fastest: 0, shortest: 0 };
+    // v59: only reports that can change which route is better (cameras, bumps and police are left out: there are
+    // thousands of them and they never change the choice)
+    const rel = liveReports.filter((r) => ROUTE_PENALTY[r.type] > 0 && r.type !== 'bump');
     const list = routes.map((r) => {
       let s = 90, w = 180, n = -90, e = -180;
       for (const [la, ln] of r.coords) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
@@ -804,7 +861,7 @@ function App() {
       for (const rep of rel) {
         const [la, ln] = rep.pos;
         if (la < s - pad || la > n + pad || ln < w - pad || ln > e + pad) continue;
-        if (snapToLine(rep.pos, r.coords, r.cum).dist > 35) continue;
+        if (distToRoute(rep.pos, r) > 35) continue;
         counts[rep.type] = (counts[rep.type] || 0) + 1;
         pen += ROUTE_PENALTY[rep.type];
         if (rep.type === 'checkpoint') { const wt = waitAt(rep.pos); const k = wt ? WAIT_SUBS.indexOf(wt.sub) : -1; if (k >= 0) pen += WAIT_MINUTES[k] * 60; }
@@ -813,14 +870,19 @@ function App() {
     });
     const argmin = (f) => list.reduce((b, x, i) => (f(i) < f(b) ? i : b), 0);
     return { list, best: argmin((i) => list[i].score), fastest: argmin((i) => routes[i].duration), shortest: argmin((i) => routes[i].distance) };
-  }, [routes, liveReports, waitAt]);
+  }, [routes, liveReports, waitAt, showingRoutes]);
   // a new set of routes: start on the best one (the user can still tap another)
   const pickedFor = useRef(null);
+  const manualPick = useRef(false); // the user tapped a route themselves: more routes arriving later don't change it
   useEffect(() => {
-    if (!routes.length || pickedFor.current === routes) return;
+    if (!routes.length || !showingRoutes || pickedFor.current === routes) return;
+    const prev = pickedFor.current;
     pickedFor.current = routes;
+    const grew = prev && prev.length < routes.length && prev.every((r, i) => routes[i] === r);
+    if (grew && manualPick.current) return;
     setRouteIdx(routeInfo.best);
-  }, [routes, routeInfo.best]);
+  }, [routes, routeInfo.best, showingRoutes]);
+  const pickRoute = (i) => { manualPick.current = true; setRouteIdx(i); };
   const bestReason = (() => {
     const { best, fastest, list } = routeInfo;
     if (!list.length || best === fastest) return '';
@@ -912,6 +974,7 @@ function App() {
     if (nav) return;
     navigator.vibrate?.(30);
     setPlace({ name: '…', address: '', pos: p });
+    setSavingFor(null); // v59: a pin dropped while choosing home/work/favourite: the place card's buttons save it
     setRouteSets({ car: null, foot: null });
     setSheet('place');
     const info = await reverseGeocode(p);
@@ -926,7 +989,7 @@ function App() {
     onUserMove: () => { setFollow(false); lastTouch.current = Date.now(); },
     onViewMove: (c) => setViewAt(c),
     onLongPress: dropPin,
-    onRouteClick: (i) => i != null && setRouteIdx(+i),
+    onRouteClick: (i) => i != null && pickRoute(+i),
   };
 
   /* ----- navigation-time derived position (snapped onto the route) ----- */
@@ -965,7 +1028,7 @@ function App() {
       const r = routes[i]; const total = r.cum[r.cum.length - 1];
       for (const f of [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82]) {
         const p = pointAlong(r.coords, r.cum, total * f).p;
-        if (routes.every((o, j) => j === i || snapToLine(p, o.coords, o.cum).dist > 120)) return p;
+        if (routes.every((o, j) => j === i || distToRoute(p, o) > 120)) return p;
       }
       return pointAlong(r.coords, r.cum, total * 0.5).p;
     };
@@ -1313,7 +1376,7 @@ function App() {
       try {
         const found = await searchPlaces(q, pos || M.current?.getCenter(), ctrl.signal);
         const qs = skel(q);
-        const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...recents]
+        const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...favs.map((f) => ({ name: f.name, address: f.address || '⭐', pos: f.pos })), ...recents]
           .filter((x) => x && qs && [x.name, x.address].some((t) => skel(t).includes(qs)))
           .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
         setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
@@ -1424,9 +1487,15 @@ function App() {
     setRouteSets({ car: 'loading', foot: 'loading' });
     const from = getOrigin();
     setRecents((old) => [{ name: p.name, address: p.address, pos: p.pos }, ...old.filter((x) => haversine(x.pos, p.pos) > 30)].slice(0, 8));
+    manualPick.current = false;
     ['car', 'foot'].forEach((m) => {
       fetchRoutes(from, p.pos, m, vehicle)
-        .then((rs) => setRouteSets((s) => ({ ...s, [m]: rs })))
+        .then((rs) => {
+          setRouteSets((s) => ({ ...s, [m]: rs }));
+          if (m === 'car' && vehicle !== 'truck' && navigator.onLine !== false) {
+            moreRoutes(rs, from, p.pos).then((more) => { if (more) setRouteSets((s) => (s.car === rs ? { ...s, car: more } : s)); });
+          }
+        })
         .catch(() => setRouteSets((s) => ({ ...s, [m]: 'error' })));
     });
   };
@@ -2227,8 +2296,12 @@ function App() {
           <div className="kw-fabs-left">
             {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div key={limitPulse} className={`kw-sign big ${limitPulse && Date.now() - limitPulse < 4000 ? 'pulse' : ''}`}>{shownLimit}</div>}
             {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + tol : 120) ? 'over' : shownLimit && speed > shownLimit - 3 ? 'near' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
-            {!nav && <button className={`kw-round kw-3d-btn ${view3d ? 'on' : ''}`} onClick={() => { setView3d(!view3d); flash(view3d ? 'نەخشەی ئاسایی' : 'نەخشەی سێ ڕەهەندی (3D)'); }} aria-label="3D"><b>3D</b></button>}
-            {!nav && <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>}
+            {!nav && (
+              <div className="kw-style-btns">
+                <button className={`kw-round kw-3d-btn ${view3d ? 'on' : ''}`} onClick={() => { setView3d(!view3d); flash(view3d ? 'نەخشەی ئاسایی' : 'نەخشەی سێ ڕەهەندی (3D)'); }} aria-label="3D"><b>3D</b></button>
+                <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>
+              </div>
+            )}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
           {(sheet === 'home' || sheet === 'nav') && (
@@ -2398,7 +2471,7 @@ function App() {
           <div className="kw-actions">
             <button onClick={() => { setPlaces((ps) => ({ ...ps, home: place })); flash('وەک ماڵ پاشەکەوت کرا'); }}><House size={18} />ماڵ</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, work: place })); flash('وەک کار پاشەکەوت کرا'); }}><Briefcase size={18} />کار</button>
-            {(() => { const f = favOf(place); return <button className={f ? 'on' : ''} disabled={place.name === '…'} onClick={() => (f ? (removeFav(f.id), flash('لە دڵخوازەکان لابرا')) : addFav(place))}><Star size={18} fill={f ? 'currentColor' : 'none'} />{f ? 'دڵخوازە' : 'دڵخواز'}</button>; })()}
+            {(() => { const f = favOf(place); return <button className={`kw-star ${f ? 'on' : ''}`} onClick={() => (f ? (removeFav(f.id), flash('لە دڵخوازەکان لابرا')) : addFav(place))}><Star size={18} fill={f ? 'currentColor' : 'none'} />{f ? 'دڵخوازە' : 'دڵخواز'}</button>; })()}
             <button onClick={() => { const nm = place.name && place.name !== '…' ? place.name : ''; const url = placeLink(place.pos, nm); const text = `📍 ${nm || 'شوێن'}\n${url}`; if (navigator.share) navigator.share({ title: nm || 'Kurd Nakhsha', text }).catch(() => {}); else { navigator.clipboard?.writeText(text); flash('لینک کۆپی کرا — بینێرە بۆ هاوڕێکەت'); } }}><Share2 size={18} />ناردن</button>
           </div>
         </div>
@@ -2422,7 +2495,7 @@ function App() {
             const extra = fastest && i !== routeInfo.fastest ? Math.round((r.duration - fastest.duration) / 60) : 0;
             const multi = routes.length > 1;
             return (
-              <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''} ${multi && i === routeInfo.best ? 'best' : ''}`} onClick={() => setRouteIdx(i)}>
+              <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''} ${multi && i === routeInfo.best ? 'best' : ''}`} onClick={() => pickRoute(i)}>
                 <div className="kw-route-main"><b>{fmtDuration(r.duration)}</b><span>{fmtDist(r.distance)}</span>{extra > 0 && <small className="kw-route-extra">+{extra} خولەک</small>}</div>
                 <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}</div>
                 {multi && (

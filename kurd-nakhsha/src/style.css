@@ -560,3 +560,18 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-speed-set { flex-direction: column; align-items: stretch; }
 .kw-speed-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 26px 0 0; width: 100%; text-align: right; }
 .kw-speed-opt small { max-width: none; white-space: normal; }
+
+/* ---------- v59 ---------- */
+/* map style buttons: side by side above the routes list, so they are never pushed off the top of the screen */
+.kw-style-btns { display: flex; flex-direction: column; gap: 12px; }
+.sheet-routes .kw-style-btns, .sheet-place .kw-style-btns { flex-direction: row; }
+.sheet-routes .kw-style-btns .kw-round, .sheet-place .kw-style-btns .kw-round { width: 48px; height: 48px; }
+.sheet-routes .kw-fabs-left { gap: 10px; }
+/* the routes list leaves room above it for the menu and the map buttons */
+.sheet-routes .kw-sheet { max-height: min(62vh, calc(100vh - 250px - var(--safe-t))); }
+@supports (height: 100dvh) { .sheet-routes .kw-sheet { max-height: min(62dvh, calc(100dvh - 250px - var(--safe-t))); } }
+.kw-route { padding: 10px 12px; }
+.kw-route-tags { display: inline-flex; margin-top: 2px; }
+/* the place card's four buttons always fit on one row */
+.kw-actions { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.kw-actions button.kw-star svg { color: #f5b301; }

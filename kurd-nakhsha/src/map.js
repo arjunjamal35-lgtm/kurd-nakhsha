@@ -108,6 +108,8 @@ const SKY = {
   light: { 'sky-color': '#9ccbf2', 'horizon-color': '#e6f1fb', 'fog-color': '#eef0f2', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.6 },
   dark: { 'sky-color': '#0b1626', 'horizon-color': '#243650', 'fog-color': '#1b2433', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.4 },
 };
+// v59: the normal view looks like v57 again (no haze at the horizon); the sky is only part of the 3D view
+const skyOn = new WeakSet();
 function firstBaseLayerAbove(map, re) {
   const layers = map.getStyle()?.layers || [];
   return layers.find((l) => !OUR_LAYERS.test(l.id) && (l.type === 'symbol' || re.test(l.id)))?.id;
@@ -119,15 +121,16 @@ function buildingSource(map) {
 function applyRelief(map, { theme, sat, view3d, online }) {
   const add = (id, maxzoom) => { if (!map.getSource(id)) map.addSource(id, { type: 'raster-dem', tiles: [DEM_TILES], tileSize: 256, encoding: 'terrarium', maxzoom, attribution: DEM_ATTR }); };
   try {
-    // soft hill shading (both views), under the roads and names; hidden on the aerial photo
-    if (online) {
+    // soft hill shading, under the roads and names; v59: only in the 3D view (in the normal view it made the
+    // phone slow while the map moved over a long route), hidden on the aerial photo
+    if (online && view3d) {
       add('kw-dem-hs', 12);
       if (!map.getLayer('kw-hillshade')) {
         map.addLayer({ id: 'kw-hillshade', type: 'hillshade', source: 'kw-dem-hs', maxzoom: 16, paint: { 'hillshade-exaggeration': 0.3, 'hillshade-illumination-anchor': 'map' } }, firstBaseLayerAbove(map, /^(road|highway|tunnel|bridge|transportation|aeroway|building)/));
       }
     }
     if (map.getLayer('kw-hillshade')) {
-      map.setLayoutProperty('kw-hillshade', 'visibility', sat ? 'none' : 'visible');
+      map.setLayoutProperty('kw-hillshade', 'visibility', sat || !view3d ? 'none' : 'visible');
       map.setPaintProperty('kw-hillshade', 'hillshade-shadow-color', theme === 'dark' ? '#060a12' : '#5a6470');
       map.setPaintProperty('kw-hillshade', 'hillshade-highlight-color', theme === 'dark' ? '#2a3650' : '#ffffff');
       map.setPaintProperty('kw-hillshade', 'hillshade-accent-color', theme === 'dark' ? '#0b1220' : '#7a828c');
@@ -155,7 +158,8 @@ function applyRelief(map, { theme, sat, view3d, online }) {
       add('kw-dem', 14);
       map.setTerrain({ source: 'kw-dem', exaggeration: 1.25 });
     } else if (map.getTerrain?.()) map.setTerrain(null);
-    map.setSky?.(SKY[theme] || SKY.light);
+    if (view3d) { map.setSky?.(SKY[theme] || SKY.light); skyOn.add(map); }
+    else if (skyOn.has(map)) { map.setSky?.(undefined); skyOn.delete(map); } // back to the style's own (none)
   } catch { /* style not ready or an older phone: keep the flat map */ }
 }
 
@@ -199,7 +203,9 @@ export function createMap(container, center, handlers) {
     // v58: arrows along the active route (car)
     try {
       addArrowImage(map);
-      map.addLayer({ id: 'route-arrows', type: 'symbol', source: 'routes', filter: ['all', ['==', ['get', 'active'], true], ['==', ['get', 'mode'], 'car']], minzoom: 12,
+      // v59: own source, set once per route (the route line itself is redrawn on every GPS fix during a trip)
+      map.addSource('route-arrows-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({ id: 'route-arrows', type: 'symbol', source: 'route-arrows-src', minzoom: 12,
         layout: { 'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 12, 80, 18, 140], 'icon-image': 'kw-arrow', 'icon-size': ['interpolate', ['linear'], ['zoom'], 12, 0.55, 16, 0.9, 19, 1.3], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map' } });
     } catch { /* arrows are only decoration */ }
     map.on('click', 'route-alt', (e) => handlers.onRouteClick?.(e.features?.[0]?.properties?.idx));
@@ -245,6 +251,7 @@ export function createMap(container, center, handlers) {
   let userMarker = null, userKind = null, destMarker = null, friendMarker = null;
   let navOn = false;
   let routeLabels = [];
+  let arrowsFor = null; // v59: the route the arrows were drawn for
   const reportMarkers = new Map();
 
   return {
@@ -288,6 +295,11 @@ export function createMap(container, center, handlers) {
           return { type: 'Feature', properties: { idx: i, active: i === activeIdx, mode }, geometry: { type: 'LineString', coordinates: coords.map(ll) } };
         });
         map.getSource('routes')?.setData({ type: 'FeatureCollection', features });
+        const act = mode === 'car' ? list[activeIdx] : null;
+        if (act !== arrowsFor) {
+          arrowsFor = act;
+          map.getSource('route-arrows-src')?.setData({ type: 'FeatureCollection', features: act ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: act.coords.map(ll) } }] : [] });
+        }
       });
     },
     // v58: a bubble on every route with its time; tap a bubble to pick that route
