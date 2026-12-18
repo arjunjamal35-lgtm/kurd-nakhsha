@@ -90,7 +90,7 @@ export default function OfflineMap({ native, flash, nav, onOldApp }) {
             {(state === 'none' && !ready && info?.url) && <button className="kw-offline-btn" disabled={busy} onClick={go}>دابەزاندن ({mb(oldApp ? info.mapSize || info.size : info.size)})</button>}
             {(state === 'paused' || state === 'error') && info?.url && <button className="kw-offline-btn" disabled={busy} onClick={go}>بەردەوامبوون</button>}
             {newer && state !== 'downloading' && state !== 'checking' && state !== 'paused' && state !== 'error' && <button className="kw-offline-btn" disabled={busy} onClick={go}>{missing ? 'زیادکردنی ڕێگا و ناوەکان' : 'نوێکردنەوە'} ({mb(oldApp ? info.mapSize || info.size : info.size)})</button>}
-            {state === 'downloading' && <button className="kw-offline-btn" onClick={() => offlineStop().then(setSt)}>وەستاندن</button>}
+            {state === 'downloading' && <button className="kw-offline-btn" onClick={() => offlineStop().then((s) => s && setSt(s)).catch(() => {})}>وەستاندن</button>}
             {(ready || state === 'paused' || state === 'error') && <button className="kw-offline-btn kw-offmap-del" disabled={busy} onClick={remove}>سڕینەوە</button>}
           </div>
         </div>

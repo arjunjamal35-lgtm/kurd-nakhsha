@@ -79,8 +79,14 @@ self.addEventListener('fetch', (e) => {
   if (p === '/api/hazards' || p.endsWith('.json')) { e.respondWith(networkFirst(req, DATA)); return; }
   if (p.startsWith('/api/')) return;
   if (p.startsWith('/voice/')) { e.respondWith(staleWhileRevalidate(req, DATA)); return; }
-  if (p.startsWith('/assets/') || p.startsWith('/sounds/') || /\.(png|webmanifest|js|mp4)$/.test(p)) {
+  // the built files have a new name for every version (sounds and the keep-awake video never change)
+  if (p.startsWith('/assets/') || p.startsWith('/sounds/') || p.endsWith('.mp4')) {
     e.respondWith(cacheFirst(req, STATIC).then((r) => { if (Math.random() < 0.02) trim(STATIC, MAX_STATIC); return r; }));
+    return;
+  }
+  // v57: files that keep the same name but can change (rtl-kurdish.js, icons): the phone's copy now, a fresh copy for next time
+  if (/\.(png|webmanifest|js)$/.test(p)) {
+    e.respondWith(staleWhileRevalidate(req, STATIC).then((r) => { if (Math.random() < 0.02) trim(STATIC, MAX_STATIC); return r; }));
   }
 });
 

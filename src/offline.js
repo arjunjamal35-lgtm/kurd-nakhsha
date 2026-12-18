@@ -241,9 +241,11 @@ export const offlineStop = () => plugin?.stop();
 export async function offlineRemove() { const r = await plugin?.remove(); remember(null); return r; }
 export function onOfflineProgress(fn) {
   if (!plugin?.addListener) return () => {};
-  let h = null;
-  Promise.resolve(plugin.addListener('progress', (s) => { remember(s); fn(s); })).then((x) => { h = x; });
-  return () => { h?.remove?.(); };
+  // v57: if the menu closes before Android has added the listener, take it off as soon as it is added
+  let h = null, dead = false;
+  Promise.resolve(plugin.addListener('progress', (s) => { remember(s); if (!dead) fn(s); }))
+    .then((x) => { h = x; if (dead) h?.remove?.(); }).catch(() => {});
+  return () => { dead = true; h?.remove?.(); };
 }
 
 /* ---------------- v53: search without internet ---------------- */

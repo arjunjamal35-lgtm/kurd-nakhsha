@@ -4,13 +4,13 @@ import { createRoot } from 'react-dom/client';
 import {
   Search, X, Menu, Volume2, VolumeX, LocateFixed, Navigation, House, Briefcase, Clock, MapPin, Flag,
   ArrowUp, CornerUpLeft, CornerUpRight, ArrowUpLeft, ArrowUpRight, Undo2, RotateCw, Car, Moon, Sun,
-  Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft, Star, Box,
-  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers, Map,
+  Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft,
+  Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
-import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady } from './offline.js';
+import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
 const OfflineMap = React.lazy(() => import('./OfflineMap.jsx'));
 import { VEHICLES, vehicleSvg } from './vehicles.js';
@@ -22,7 +22,7 @@ import { buildNavPlan, markSpoken } from './navplan.js';
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.8.0'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.9'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -49,7 +49,7 @@ import './style.css';
 const APP_VERSION = '57'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 10; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav)
+const LATEST_APK_BUILD = 11; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -573,9 +573,6 @@ function App() {
   // persistent
   const [places, setPlaces] = useStored('kw-places', { home: null, work: null });
   const [recents, setRecents] = useStored('kw-recents', []);
-  const [favorites, setFavorites] = useStored('kw-favorites-v1', []);
-  const [routePreference, setRoutePreference] = useStored('kw-route-preference', 'fastest');
-  const [map3D, setMap3D] = useStored('kw-map-3d', false);
   const [reports, setReports] = useStored('kw-reports-v2', []);
   const [voiceOn, setVoiceOn] = useStored('kw-voice', true);
   const [theme, setTheme] = useStored('kw-theme', 'auto');
@@ -649,14 +646,7 @@ function App() {
   const flash = useCallback((text, kind = 'ok') => setToast({ text, kind, t: Date.now() }), []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3000); return () => clearTimeout(t); }, [toast]);
 
-  const rawRoutes = Array.isArray(routeSets[mode]) ? routeSets[mode] : [];
-  const routes = useMemo(() => {
-    const list = [...rawRoutes];
-    if (routePreference === 'shortest') list.sort((a, b) => a.distance - b.distance);
-    else if (routePreference === 'balanced') list.sort((a, b) => (a.duration * 0.65 + a.distance / 18) - (b.duration * 0.65 + b.distance / 18));
-    else list.sort((a, b) => a.duration - b.duration);
-    return list;
-  }, [rawRoutes, routePreference]);
+  const routes = Array.isArray(routeSets[mode]) ? routeSets[mode] : [];
   const routesLoading = routeSets[mode] === 'loading';
 
   const [shipped, setShipped] = useState([]); // bumps/cameras that ship with the app (public/hazards.json)
@@ -822,7 +812,6 @@ function App() {
 
   useEffect(() => { M.current?.setTheme(dark ? 'dark' : 'light'); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; if (!sat) M.current?.setSatellite(false); }, [dark]); // eslint-disable-line
   useEffect(() => { M.current?.setSatellite(sat); if (!sat) M.current?.setTheme(dark ? 'dark' : 'light'); }, [sat]); // eslint-disable-line
-  useEffect(() => { M.current?.set3D?.(map3D); }, [map3D]);
 
   const dropPin = useCallback(async (p) => {
     if (nav) return;
@@ -1137,7 +1126,11 @@ function App() {
   const [apkSkip, setApkSkip] = useStored('kw-apk-skip', 0);
   // v56: a one-time "what's new" card about the offline map
   const [newsSeen, setNewsSeen] = useStored('kw-news-seen', '');
-  const apkOld = NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest && apkSkip !== apkNewest;
+  // v57: apkBehind = the installed app is older than the newest one (whether or not the update bar was closed)
+  const apkBehind = !!(NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest);
+  const apkOld = apkBehind && apkSkip !== apkNewest;
+  // v57: the news card asks for an app update when this app can't keep the map, or is older than the newest
+  const newsOldApp = NATIVE && (!offlineSupported || apkBehind);
   // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
   const openApkDownload = () => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; };
   useEffect(() => {
@@ -1276,13 +1269,6 @@ function App() {
   }, []); // eslint-disable-line
 
   const removeRecent = (i) => setRecents((rs) => rs.filter((_, k) => k !== i));
-  const isFavorite = (p) => favorites.some((x) => x.pos && p?.pos && haversine(x.pos, p.pos) < 25);
-  const toggleFavorite = (p) => {
-    if (!p?.pos) return;
-    if (isFavorite(p)) setFavorites((xs) => xs.filter((x) => haversine(x.pos, p.pos) >= 25));
-    else setFavorites((xs) => [{ name: p.name || 'شوێنی دڵخواز', address: p.address || '', pos: p.pos, at: Date.now() }, ...xs].slice(0, 40));
-    flash(isFavorite(p) ? 'لە شوێنە دڵخوازەکان لابرا' : 'شوێنەکە زیاد کرا بۆ دڵخوازەکان ✓');
-  };
 
   const openPlace = (p) => {
     if (savingFor) {
@@ -1834,20 +1820,39 @@ function App() {
     window.addEventListener('online', up); window.addEventListener('offline', down);
     return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
   }, []);
+  // v57: a route from the server carries each turn's own copy of the line and every crossing on the way.
+  // Only what the trip uses is kept (the long line once, the turns, the lanes), so six long routes still fit
+  // in the phone's storage. The distances along the line are worked out again when a route is opened.
+  const slimRoute = (route) => {
+    const { cum, ...rest } = route; // eslint-disable-line no-unused-vars
+    return { ...rest, steps: (route.steps || []).map(({ geometry, intersections, ...st }) => { // eslint-disable-line no-unused-vars
+      const lanes = intersections?.[0]?.lanes;
+      return Array.isArray(lanes) && lanes.length ? { ...st, intersections: [{ lanes }] } : st;
+    }) };
+  };
   const keepRoute = (route) => {
     const dest = route.coords[route.coords.length - 1];
     const name = place?.name && place.name !== '…' ? place.name : 'شوێنی مەبەست';
-    const item = { id: Date.now(), name, dest, at: Date.now(), route };
-    setSavedRoutes((list) => [item, ...(list || []).filter((x) => !(x.name === name && haversine(x.dest, dest) < 50))].slice(0, 6));
+    const item = { id: Date.now(), name, dest, at: Date.now(), route: slimRoute(route) };
+    let list = [item, ...(savedRoutes || []).filter((x) => !(x.name === name && haversine(x.dest, dest) < 50))].slice(0, 6);
+    // the phone's storage is full: drop the oldest saved routes until the new one fits
+    for (;;) {
+      try { localStorage.setItem('kw-saved-routes', JSON.stringify(list)); break; } catch {
+        if (list.length > 1) list = list.slice(0, -1);
+        else { flash('شوێن نییە بۆ پاشەکەوتکردنی ئەم ڕێگایە لەسەر مۆبایلەکە', 'warn'); return false; }
+      }
+    }
+    setSavedRoutes(list);
+    return true;
   };
   const openSaved = (x) => {
     setPlace({ name: x.name, address: '', pos: x.dest });
-    startNav(false, x.route);
+    startNav(false, x.route.cum ? x.route : { ...x.route, cum: cumulative(x.route.coords) });
   };
   const removeSaved = (id) => setSavedRoutes((list) => (list || []).filter((x) => x.id !== id));
   const saveRouteMap = async (route) => {
     if (!route) return;
-    keepRoute(route);
+    if (!keepRoute(route)) return;
     // v52: the whole of Iraq is already on the phone (Android app): only the route itself needs keeping
     if (offlineReady()) { flash('ڕێگاکە پاشەکەوت کرا ✓ — نەخشەی هەموو عێراق لەسەر مۆبایلەکەتە'); return; }
     const sw = (await navigator.serviceWorker?.ready.catch(() => null))?.active;
@@ -2030,7 +2035,6 @@ function App() {
             {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className="kw-sign big">{shownLimit}</div>}
             {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + 5 : 120) ? 'over' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
             {!nav && <button className={`kw-round kw-sat-btn ${sat ? 'on' : ''}`} onClick={() => { setSat(!sat); flash(sat ? 'نەخشەی ئاسایی' : 'نەخشەی ئاسمانی (ساتەلایت)'); }} aria-label="ساتەلایت"><Layers size={22} /></button>}
-            {!nav && <button className={`kw-round kw-3d-btn ${map3D ? 'on' : ''}`} onClick={() => { setMap3D((v) => !v); flash(map3D ? 'دیمەنی دوو ڕەهەندی' : 'دیمەنی 3D چالاک کرا'); }} aria-label="دیمەنی سێ ڕەهەندی"><Map size={21} /><small>3D</small></button>}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
           {(sheet === 'home' || sheet === 'nav') && (
@@ -2055,19 +2059,6 @@ function App() {
             <Shortcut icon={House} label="ماڵ" place={places.home} onGo={(p) => planRoute({ ...p, name: 'ماڵ' })} onSet={() => { setSavingFor('home'); setSheet('search'); }} />
             <Shortcut icon={Briefcase} label="کار" place={places.work} onGo={(p) => planRoute({ ...p, name: 'کار' })} onSet={() => { setSavingFor('work'); setSheet('search'); }} />
           </div>}
-          {favorites.length > 0 && (
-            <div className="kw-favorites">
-              <div className="kw-favorites-head"><b><Star size={16} fill="currentColor" /> شوێنە دڵخوازەکان</b><small>{favorites.length} شوێن</small></div>
-              <div className="kw-favorites-list">
-                {favorites.slice(0, 5).map((f, i) => (
-                  <div className="kw-favorite-item" key={`${f.pos?.[0]}-${f.pos?.[1]}-${i}`}>
-                    <button className="kw-favorite-main" onClick={() => planRoute(f)}><MapPin size={17} /><span>{f.name}</span></button>
-                    <button className="kw-icon sm" onClick={() => setFavorites((xs) => xs.filter((_, j) => j !== i))} aria-label="لابردنی شوێنی دڵخواز"><X size={15} /></button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
           {savedRoutes.length > 0 && (
             <button className={`kw-offline-btn kw-saved-open ${online ? '' : 'alert'}`} onClick={() => setSheet('saved')}>
               <Download size={16} /> {online ? `ڕێگا پاشەکەوتکراوەکان (${savedRoutes.length})` : `ئینتەرنێت نییە — ڕێگا پاشەکەوتکراوەکانت لێرەن (${savedRoutes.length})`}
@@ -2156,7 +2147,6 @@ function App() {
           </div>
           <button className="kw-go" onClick={() => planRoute()}><Navigation size={20} /> ڕێگاکان پیشان بدە</button>
           <div className="kw-actions">
-            <button className={isFavorite(place) ? 'kw-fav-active' : ''} onClick={() => toggleFavorite(place)}><Star size={18} fill={isFavorite(place) ? 'currentColor' : 'none'} />{isFavorite(place) ? 'دڵخوازە' : 'دڵخواز'}</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, home: place })); flash('وەک ماڵ پاشەکەوت کرا'); }}><House size={18} />ماڵ</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, work: place })); flash('وەک کار پاشەکەوت کرا'); }}><Briefcase size={18} />کار</button>
             <button onClick={() => { const nm = place.name && place.name !== '…' ? place.name : ''; const url = placeLink(place.pos, nm); const text = `📍 ${nm || 'شوێن'}\n${url}`; if (navigator.share) navigator.share({ title: nm || 'Kurd Nakhsha', text }).catch(() => {}); else { navigator.clipboard?.writeText(text); flash('لینک کۆپی کرا — بینێرە بۆ هاوڕێکەت'); } }}><Share2 size={18} />ناردن</button>
@@ -2173,16 +2163,12 @@ function App() {
               <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}><m.Icon size={19} /><span>{m.label}</span><b>{modeTime(k)}</b></button>
             ))}
           </div>
-          {routes.length > 1 && <div className="kw-route-preference">
-            <span>هەڵبژاردنی ڕێگا</span>
-            {[['fastest', 'خێراترین'], ['shortest', 'کورتترین'], ['balanced', 'هاوسەنگ']].map(([v, label]) => <button key={v} className={routePreference === v ? 'on' : ''} onClick={() => { setRoutePreference(v); setRouteIdx(0); }}>{label}</button>)}
-          </div>}
           {routesLoading && <div className="kw-loading"><LoaderCircle className="spin" size={22} /> دۆزینەوەی باشترین ڕێگا…</div>}
           {routeSets[mode] === 'error' && <p className="kw-hint">ڕێگا نەدۆزرایەوە. دووبارە هەوڵ بدەرەوە.</p>}
           {routes.map((r, i) => (
             <button key={i} className={`kw-route ${i === routeIdx ? 'on' : ''}`} onClick={() => setRouteIdx(i)}>
               <div className="kw-route-main"><b>{fmtDuration(r.duration)}</b><span>{fmtDist(r.distance)}</span></div>
-              <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}{i === 0 && routes.length > 1 && <em>{routePreference === 'shortest' ? 'کورتترین' : routePreference === 'balanced' ? 'هاوسەنگترین' : 'خێراترین'}</em>}</div>
+              <div className="kw-route-sub">{r.truck && <em className="kw-truck-tag">🚚 بارهەڵگر</em>}{r.via ? `ڕێگای ${r.via}` : 'ڕێگای پێشنیارکراو'}{i === 0 && routes.length > 1 && <em>خێراترین</em>}</div>
               <div className="kw-route-eta">گەیشتن {fmtClock(new Date(Date.now() + r.duration * 1000))}</div>
             </button>
           ))}
@@ -2382,7 +2368,7 @@ function App() {
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
-      {newsSeen !== 'offline-1' && !nav && sheet === 'home' && (
+      {newsSeen !== 'offline-1' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('offline-1')}>
           <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
@@ -2394,12 +2380,12 @@ function App() {
               <li>🔎 گەڕان بۆ شوێنەکان بە کوردی، عەرەبی و ئینگلیزی</li>
               <li>💾 ڕێگا پاشەکەوتکراوەکانت هەمیشە ئامادەن</li>
             </ul>
-            {NATIVE && !apkOld && <p className="kw-news-how">لە لیستەکەدا <b>«نەخشەی عێراق بۆ بێ ئینتەرنێت»</b> هەڵبژێرە. باشترە لەسەر وایفای دایبەزێنیت.</p>}
-            {NATIVE && apkOld && <p className="kw-news-how">بۆ ئەم بەشە، سەرەتا ئەپەکە نوێ بکەرەوە.</p>}
+            {NATIVE && !newsOldApp && <p className="kw-news-how">لە لیستەکەدا <b>«نەخشەی عێراق بۆ بێ ئینتەرنێت»</b> هەڵبژێرە. باشترە لەسەر وایفای دایبەزێنیت.</p>}
+            {NATIVE && newsOldApp && <p className="kw-news-how">بۆ ئەم بەشە، سەرەتا ئەپەکە نوێ بکەرەوە.</p>}
             {!NATIVE && <p className="kw-news-how">ئەم بەشە لە ئەپی ئەندرۆیدی Kurd Nakhsha دایە.</p>}
             <div className="kw-news-btns">
-              {NATIVE && !apkOld && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openMenu(); }}>دابەزاندنی نەخشە</button>}
-              {NATIVE && apkOld && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openApkDownload(); }}>نوێکردنەوەی ئەپ</button>}
+              {NATIVE && !newsOldApp && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openMenu(); }}>دابەزاندنی نەخشە</button>}
+              {NATIVE && newsOldApp && <button className="kw-news-go" onClick={() => { setNewsSeen('offline-1'); openApkDownload(); }}>نوێکردنەوەی ئەپ</button>}
               {!NATIVE && <a className="kw-news-go" href="/download.html" onClick={() => setNewsSeen('offline-1')}>دابەزاندنی ئەپ</a>}
               <button className="kw-news-later" onClick={() => setNewsSeen('offline-1')}>دواتر</button>
             </div>

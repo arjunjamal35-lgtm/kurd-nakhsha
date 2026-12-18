@@ -264,18 +264,6 @@ export function createMap(container, center, handlers) {
     },
     flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
     resetView() { map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
-    set3D(enabled) {
-      whenReady(() => {
-        const pitch = enabled ? 52 : 0;
-        map.easeTo({ pitch, bearing: enabled ? (map.getBearing() || 0) : 0, duration: 650 });
-        // Extrude mapped buildings where the offline/online style contains building polygons.
-        const styleLayers = map.getStyle()?.layers || [];
-        const building = styleLayers.find((l) => l.type === 'fill' && /building/i.test(l.id));
-        if (enabled && building && !map.getLayer('kw-3d-buildings')) {
-          try { map.addLayer({ id: 'kw-3d-buildings', source: building.source, 'source-layer': building['source-layer'], type: 'fill-extrusion', minzoom: 14, filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-extrusion-color': '#9aa9ba', 'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 14, 0, 16, ['to-number', ['coalesce', ['get', 'render_height'], ['get', 'height'], 10]]], 'fill-extrusion-base': ['to-number', ['coalesce', ['get', 'render_min_height'], 0]], 'fill-extrusion-opacity': 0.82 } }, building.id); } catch { /* styles without vector building source still get the tilted 3D camera */ }
-        } else if (!enabled && map.getLayer('kw-3d-buildings')) map.removeLayer('kw-3d-buildings');
-      });
-    },
     // v46: a friend's car (live trip link)
     setFriend(pos) {
       if (!pos) { friendMarker?.remove(); friendMarker = null; return; }
