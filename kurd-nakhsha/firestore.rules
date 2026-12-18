@@ -1,0 +1,85 @@
+rules_version = '2';
+// Kurd Nakhsha v46 — paste this whole file in Firebase console → Firestore Database → Rules, then Publish.
+// Put your own Google email (the admin) in place of ADMIN_EMAIL below, in small letters.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'ADMIN_EMAIL';
+    }
+    // the choices each report type may carry (the same list as REPORT_SUBS in src/shared.js)
+    function subsFor(t) {
+      return {
+        'traffic': ['قەرەباڵغی مامناوەند', 'قەرەباڵغی زۆر', 'وەستاو'],
+        'police': ['دیار', 'شاراوە', 'لای بەرامبەر'],
+        'crash': ['بچووک', 'گەورە', 'لای بەرامبەر'],
+        'hazard': ['شت لەسەر ڕێگا', 'چاڵ', 'ئۆتۆمبێلی وەستاو', 'ئاژەڵ', 'تەم/بەفر'],
+        'closure': ['ڕێگا داخراوە', 'کاری ڕێگا'],
+        'checkpoint': ['خاڵی پشکنین', 'سەیطەرە'],
+        'camera': ['کامێرای خێرایی', 'کامێرای ترافیک لایت', 'کامێرای مۆبایل'],
+        'bump': ['تاسەی ئاسایی', 'تاسەی بەرز', 'چەند تاسەیەک'],
+        'wait': ['بێ وەستان', 'کەمتر لە ١٠ خولەک', '١٠–٣٠ خولەک', 'زیاتر لە ٣٠ خولەک']
+      }[t];
+    }
+    function longLived(t) { return t in ['camera', 'bump', 'checkpoint']; }
+    // how far ahead a report may end: 13 hours for short reports, about 11 years for cameras/bumps/checkpoints
+    function maxEnd(t) { return request.time.toMillis() + (longLived(t) ? 347000000000 : 46800000); }
+
+    match /edits/{id} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+    match /removed/{id} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+    // user counter: anonymous id per phone; only the admin can read the numbers
+    match /devices/{id} {
+      allow read: if isAdmin();
+      allow create, update: if id.size() <= 40
+        && request.resource.data.keys().hasOnly(['first', 'last', 'kind', 'v'])
+        && request.resource.data.kind in ['android', 'iphone', 'web']
+        && request.resource.data.first is int && request.resource.data.last is int
+        && request.resource.data.v is string && request.resource.data.v.size() < 10;
+      allow delete: if false;
+    }
+    match /reports/{id} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['type', 'sub', 'limit', 'lat', 'lng', 'createdAt', 'expiresAt', 'ttlAt', 'up', 'down'])
+        && subsFor(request.resource.data.type) != null
+        && (request.resource.data.sub == '' || request.resource.data.sub in subsFor(request.resource.data.type))
+        && request.resource.data.lat is number && request.resource.data.lat > 29 && request.resource.data.lat < 37.5
+        && request.resource.data.lng is number && request.resource.data.lng > 38.5 && request.resource.data.lng < 49
+        && (!('limit' in request.resource.data) || (request.resource.data.type == 'camera' && request.resource.data.limit is int
+            && request.resource.data.limit >= 5 && request.resource.data.limit <= 140))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt > request.time.toMillis()
+        && request.resource.data.expiresAt <= maxEnd(request.resource.data.type)
+        && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp)
+        && request.resource.data.up == 0 && request.resource.data.down == 0;
+      // a vote adds one to "up" or "down" (not both), and may only push the end time later — nobody can make a report vanish
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['up', 'down', 'expiresAt', 'ttlAt'])
+        && (request.resource.data.up + request.resource.data.down) == (resource.data.up + resource.data.down + 1)
+        && request.resource.data.up >= resource.data.up && request.resource.data.down >= resource.data.down
+        && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt >= resource.data.expiresAt
+        && (request.resource.data.expiresAt == resource.data.expiresAt || request.resource.data.expiresAt <= maxEnd(resource.data.type))
+        && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp);
+      allow delete: if isAdmin();
+    }
+    // live trip sharing: anyone with the exact link can read one trip; nobody can list all trips
+    match /trips/{id} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if id.size() >= 16 && id.size() <= 24
+        && request.resource.data.keys().hasOnly(['lat', 'lng', 'dest', 'eta', 'left', 'at', 'until', 'done', 'startedAt'])
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        && request.resource.data.dest is string && request.resource.data.dest.size() <= 60
+        && request.resource.data.until is int && request.resource.data.until <= request.time.toMillis() + 21600000
+        && (resource == null || resource.data.done == false)
+        && (resource == null || request.time.toMillis() < resource.data.until);
+      allow delete: if false;
+    }
+  }
+}

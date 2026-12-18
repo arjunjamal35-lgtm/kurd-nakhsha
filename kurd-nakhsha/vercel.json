@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "api/hazards.js": { "maxDuration": 60 }
+  }
+}
