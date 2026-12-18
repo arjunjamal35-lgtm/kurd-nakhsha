@@ -1,0 +1,100 @@
+# v52: builds the map of all Iraq as one file (iraq.pmtiles) for the Android app's
+# "نەخشەی عێراق بۆ بێ ئینتەرنێت". It runs only when you press "Run workflow" on GitHub
+# (Actions → Iraq offline map → Run workflow). Run it again every month or two for newer roads.
+#
+# The map data is OpenStreetMap (© OpenStreetMap contributors, ODbL), made into tiles by
+# Planetiler with the same OpenMapTiles layout that OpenFreeMap uses, so the app's map style fits.
+# The file goes to a GitHub release named "iraq-map" in this repository (it is not marked "latest").
+#
+# v53: the same run also makes, from the same OpenStreetMap file:
+#   iraq-roads.tar      — the roads of Iraq for the Valhalla routing engine (directions without internet)
+#   iraq-places.tsv.gz  — place and street names for search without internet (scripts/offline/places.py)
+# Everything is free: GitHub Actions on a public repository and GitHub Releases cost nothing.
+name: Iraq offline map
+
+on:
+  workflow_dispatch:
+    inputs:
+      valhalla:
+        description: 'Valhalla version used to build the roads (an older one is safer for the app)'
+        default: '3.6.3'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Planetiler
+        run: curl -fsSL -o planetiler.jar https://github.com/onthegomap/planetiler/releases/latest/download/planetiler.jar
+      - name: Build iraq.pmtiles (all Iraq, down to street level)
+        run: |
+          java -Xmx8g -jar planetiler.jar --download --area=iraq --output=iraq.pmtiles \
+            --maxzoom=14 --languages=ckb,ar,en,ku,fa,tr --force
+          ls -la iraq.pmtiles
+      - name: The OpenStreetMap file of Iraq (the one Planetiler just used)
+        run: |
+          PBF=$(ls data/sources/*.osm.pbf 2>/dev/null | head -1)
+          if [ -z "$PBF" ]; then curl -fsSL -o iraq.osm.pbf https://download.geofabrik.de/asia/iraq-latest.osm.pbf; else cp "$PBF" iraq.osm.pbf; fi
+          ls -la iraq.osm.pbf
+      - name: Build iraq-roads.tar (roads for directions without internet)
+        run: |
+          mkdir -p vh && cp iraq.osm.pbf vh/
+          docker run --rm -v "$PWD/vh:/data" -w /data "ghcr.io/valhalla/valhalla:${{ inputs.valhalla }}" bash -c '
+            set -e
+            valhalla_build_config --mjolnir-tile-dir /data/tiles --mjolnir-tile-extract /data/roads.tar \
+              --mjolnir-admin /data/admins.sqlite --mjolnir-timezone /data/timezones.sqlite > valhalla.json
+            valhalla_build_admins -c valhalla.json iraq.osm.pbf
+            valhalla_build_tiles -c valhalla.json iraq.osm.pbf
+            valhalla_build_extract -c valhalla.json -v --overwrite'
+          sudo cp vh/roads.tar iraq-roads.tar && sudo chown "$(id -u)" iraq-roads.tar
+          ls -la iraq-roads.tar
+      - name: Build iraq-places.tsv.gz (names for search without internet)
+        run: |
+          python3 -m pip install --user osmium
+          python3 scripts/offline/places.py iraq.osm.pbf places.tsv
+          wc -l places.tsv
+          gzip -9 -c places.tsv > iraq-places.tsv.gz
+          ls -la iraq-places.tsv.gz
+      - name: iraq-map.json (what the app reads first)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, time
+          def info(kind, name, gz=False):
+              h = hashlib.sha256()
+              with open(name, 'rb') as f:
+                  for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+              x = {'kind': kind, 'file': name, 'size': os.path.getsize(name), 'sha256': h.hexdigest()}
+              if gz: x['gz'] = True
+              return x
+          m = info('map', 'iraq.pmtiles')
+          out = {'version': time.strftime('%Y%m%d%H%M', time.gmtime()), 'file': m['file'], 'size': m['size'], 'sha256': m['sha256'], 'maxzoom': 14,
+                 'files': [m, info('roads', 'iraq-roads.tar'), info('places', 'iraq-places.tsv.gz', True)]}
+          json.dump(out, open('iraq-map.json', 'w'))
+          print(json.dumps(out, indent=1))
+          PY
+      - name: Put the files on the "iraq-map" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view iraq-map >/dev/null 2>&1 || gh release create iraq-map --title "Iraq offline map" --notes "Map file for the Android app's offline map. Data © OpenStreetMap contributors (ODbL)." --latest=false
+          # the big files first, the small list last: phones only see the new version once the files are there
+          gh release upload iraq-map iraq.pmtiles iraq-roads.tar iraq-places.tsv.gz --clobber
+          gh release upload iraq-map iraq-map.json --clobber
+      - name: Address for public/offline-map.json
+        run: |
+          BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/iraq-map"
+          echo "Put this in public/offline-map.json:" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "{ \"base\": \"$BASE\" }" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          echo "$BASE"
