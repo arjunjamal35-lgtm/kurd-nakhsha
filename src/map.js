@@ -156,10 +156,10 @@ function applyRelief(map, { theme, sat, view3d, online, nav }) {
     // 3D mountains and valleys (only in the 3D view, and only with internet)
     // v63: not while navigating: turning them on mid-trip redrew the whole map (it went dark for a moment
     // on the phone) and every camera move cost far more; the tilt, 3D buildings and sky stay
-    if (view3d && online && !nav) {
-      add('kw-dem', 14);
-      map.setTerrain({ source: 'kw-dem', exaggeration: 1.25 });
-    } else if (map.getTerrain?.()) map.setTerrain(null);
+    // v64: no raised mountains at all. On a normal phone they froze the map for seconds when 3D was turned on,
+    // and close up the streets and names came out stretched and blurred (the height data is coarser than the
+    // street map). The 3D view is now the light one used while navigating: tilt, 3D buildings, shading, sky.
+    if (map.getTerrain?.()) map.setTerrain(null);
     if (view3d) { map.setSky?.(SKY[theme] || SKY.light); skyOn.add(map); }
     else if (skyOn.has(map)) { map.setSky?.(undefined); skyOn.delete(map); } // back to the style's own (none)
   } catch { /* style not ready or an older phone: keep the flat map */ }

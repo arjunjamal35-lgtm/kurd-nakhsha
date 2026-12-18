@@ -35,7 +35,7 @@ export const PHRASES = [
   ] },
 ];
 export const TEXT = Object.fromEntries(PHRASES.flatMap((g) => g.items));
-const EXTS = ['mp3', 'm4a', 'webm', 'ogg', 'wav'];
+const EXTS = ['mp3', 'm4a', 'aac', 'webm', 'ogg', 'opus', 'wav'];
 
 /* ---------- which clips does a maneuver need ---------- */
 export function maneuverKeys(step) {
