@@ -351,7 +351,14 @@ export function createMap(container, center, handlers) {
       let w = 180, s = 90, e = -180, n = -90;
       list.forEach((r) => r.coords.forEach(([la, ln]) => { w = Math.min(w, ln); e = Math.max(e, ln); s = Math.min(s, la); n = Math.max(n, la); }));
       const desktop = window.innerWidth >= 900;
-      map.fitBounds([[w, s], [e, n]], { padding: { top: 110, bottom: desktop ? 60 : Math.round(window.innerHeight * 0.46), left: desktop ? 60 : 40, right: desktop ? 460 : 40 }, bearing: 0, pitch: 0, duration: 900, maxZoom: 17 });
+      // v61: MapLibre adds the padding left over from the home or navigation camera to this one, which made
+      // the routes overview tiny (or not move at all), so start from no padding
+      map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+      // v61: keep the whole route above the routes card (it covers more than half of a phone screen)
+      const H = window.innerHeight, sheet = !desktop && document.querySelector('.kw-sheet');
+      const sh = sheet ? sheet.offsetHeight : 0; // its height, not its place: it is still sliding up now
+      const below = sh > 0 && sh < H ? sh + 24 : Math.round(H * 0.46);
+      map.fitBounds([[w, s], [e, n]], { padding: { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 }, bearing: 0, pitch: 0, duration: 900, maxZoom: 17 });
     },
     // navigation camera: heading-up, tilted, user in the lower part of the screen
     followNav(pos, heading, speedKmh, mode) {

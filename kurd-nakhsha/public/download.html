@@ -69,7 +69,14 @@
   </div>
 
   <div class="steps" style="margin-top:22px;background:rgba(26,140,255,.1);border-color:rgba(26,140,255,.4)">
-    <b>✨ نوێ لە وەشانی ١.٧:</b> ئێستا <b>بێ ئینتەرنێتیش</b> ڕێگات دەدۆزیتەوە! نەخشەی هەموو عێراق یەک جار دابەزێنە، ئیتر ڕێگا، ڕێنمایی دەنگی و گەڕانی شوێنەکان هەمووی بێ هێڵ کار دەکەن. <small style="color:#9fb3d1">(ئەندرۆید)</small>
+    <b id="newsHead">✨ نوێ لە وەشانی 1.9:</b>
+    <ul id="newsList" style="margin:8px 0 0;padding-inline-start:20px">
+      <li>🧭 داشبۆردی نوێ بە ڕەنگی تاریک و ڕووناک</li>
+      <li>🛰️ لە کاتی ڕێنیشاندانیشدا دەتوانیت شێوازی نەخشە بگۆڕیت (ئاسایی، ساتەلایت، 3D)</li>
+      <li>⭐ شوێنە دڵخوازەکان ڕاستەوخۆ لەسەر داشبۆرد</li>
+      <li>🔔 دەتوانیت دەنگی قسەکردن لابەیت و تەنها زەنگ بمێنێت</li>
+      <li>🚗 لە ئۆتۆمبێل دەنگەکە وەک مۆسیقا دێت و گۆرانی کز دەکات، نایوەستێنێت <small style="color:#9fb3d1">(ئەندرۆید)</small></li>
+    </ul>
   </div>
 
   <ul>
@@ -114,6 +121,24 @@
     else if (typeof m.base === 'string' && GH.test(m.base)) url = m.base.replace(/\/releases\/.*$/, '/releases/latest/download/Kurd-Nakhsha.apk');
     if (url) document.getElementById('dl').href = url;
     if (a.version) document.getElementById('ver').textContent = 'بە بێبەرامبەر · وەشانی ' + String(a.version).replace(/[^0-9.]/g, '');
+  });
+  // v60: the "what's new" box takes its version from /apk.json and /version.json and its lines from
+  // /news.json, so it changes by itself with each new version.
+  Promise.all([getJson('/apk.json'), getJson('/version.json'), getJson('/news.json')]).then(function (x) {
+    var a = x[0] || {}, v = x[1] || {}, n = x[2] || {};
+    var app = String(a.version || '').replace(/[^0-9.]/g, ''), web = String(v.v || '').replace(/[^0-9]/g, '');
+    var head = '✨ نوێ لە وەشانی ' + (app || '1.9') + (web ? ' · وێب ' + web : '') + ':';
+    document.getElementById('newsHead').textContent = head;
+    if (!Array.isArray(n.items) || !n.items.length) return;
+    var ul = document.getElementById('newsList');
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    n.items.slice(0, 8).forEach(function (it) {
+      if (!it || typeof it.t !== 'string') return;
+      var li = document.createElement('li');
+      li.textContent = (typeof it.b === 'string' ? it.b + ' ' : '') + it.t;
+      if (it.android) { var sm = document.createElement('small'); sm.style.color = '#9fb3d1'; sm.textContent = ' (ئەندرۆید)'; li.appendChild(sm); }
+      ul.appendChild(li);
+    });
   });
 </script>
 </body>
