@@ -1,8 +1,10 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # kn: puts the newest Kurd-Nakhsha-vNN.zip from Downloads on GitHub and on Vercel.
 # kn voices (v64): puts the voice files from Downloads (limit_50.mp3, left.mp3 ...) in the app for everyone.
+# kn apk (v65): waits for the newest Android build on GitHub, puts the APK on the site and in Downloads.
+# When a zip changes the Android app, plain kn does the kn apk part by itself.
 # Install once (Termux):
-#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v64.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
+#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v65.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
 # Then each time: kn          (new version)
 #                 kn voices   (new voices)
 set -u
@@ -14,6 +16,7 @@ SITE="https://kurdwaze-barzan.vercel.app"
 KN_TMP=""
 
 ok()   { printf '\033[32m✓ %s\033[0m\n' "$*"; }
+bad()  { printf '\033[31m✗ %s\033[0m\n' "$*"; }
 step() { printf '\n\033[36m▶ %s\033[0m\n' "$*"; }
 die()  {
   printf '\n\033[31m✗ %s\033[0m\n' "$*"
@@ -24,14 +27,16 @@ die()  {
 usage() {
   printf 'kn          وەشانی نوێ لە زیپی Downloads دادەنێت (GitHub و Vercel)\n'
   printf 'kn voices   فایلی دەنگەکان لە Downloads دەخاتە ناو ئەپەکە بۆ هەمووان\n'
+  printf 'kn apk      چاوەڕێی دوایین APKی GitHub دەکات، دەیخاتە سەر سایت و Downloads\n'
   exit 0
 }
 MODE="${1:-zip}"
 case "$MODE" in
   zip) ;;
   voices|voice|dang|dengakan) MODE=voices ;;
+  apk|app) MODE=apk ;;
   -h|--help|help) usage ;;
-  *) die "نازانم '$MODE' چییە. تەنها ئەمانە: kn   یان   kn voices" ;;
+  *) die "نازانم '$MODE' چییە. تەنها ئەمانە: kn   ،   kn voices   ،   kn apk" ;;
 esac
 
 check_repo() {
@@ -66,6 +71,51 @@ deploy_vercel() {
   else die "vercel نییە: npm i -g vercel"; fi
 }
 
+# ---------- the Android app (v65) ----------
+# The "Android APK" workflow on GitHub builds the app when android-app/, public/apk.json or its own file change,
+# and puts it on a release named apk-<run number>. Here: wait for that build, fetch the APK into public/
+# (the site's own copy) and into Downloads. Returns 1, with the reason in Kurdish, when anything fails.
+ANDROID_PATHS='^(android-app/|public/apk\.json$|\.github/workflows/android\.yml$)'
+build_apk() {
+  SHA="${1:-}"
+  step "چاوەڕێی دروستبوونی APKی نوێ لە GitHub (چەند خولەکێک دەخایەنێت)"
+  command -v gh >/dev/null || { bad "gh دانەمەزراوە، بۆیە APKم نەهێنا. یەک جار: pkg install gh && gh auth login"; return 1; }
+  gh auth status >/dev/null 2>&1 || { bad "gh چووەتە ژوورەوە نییە، بۆیە APKم نەهێنا. یەک جار: gh auth login"; return 1; }
+  RID=""
+  # the build needs a few seconds to show up after the push
+  for _i in $(seq 1 24); do
+    if [ -n "$SHA" ]; then
+      RID="$(gh run list --workflow android.yml -L 10 --json databaseId,headSha -q "map(select(.headSha == \"$SHA\"))[0].databaseId // empty" 2>/dev/null)"
+    else
+      RID="$(gh run list --workflow android.yml -L 1 --json databaseId -q '.[0].databaseId // empty' 2>/dev/null)"
+    fi
+    [ -n "$RID" ] && break
+    sleep 5
+  done
+  [ -n "$RID" ] || { bad "دروستکردنی APK لە GitHub دەستی پێنەکرد (لە بەشی Actions سەیری بکە). دواتر بنووسە: kn apk"; return 1; }
+  gh run watch "$RID" --exit-status --interval 20 || { bad "دروستکردنی APK لە GitHub سەرنەکەوت. هۆکارەکە: gh run view $RID --log-failed"; return 1; }
+  ok "APK لە GitHub دروست بوو"
+  N="$(gh run view "$RID" --json number -q .number 2>/dev/null)"
+  OUT="$REPO/public/Kurd-Nakhsha.apk"
+  rm -f "$OUT.part"
+  { [ -n "$N" ] && gh release download "apk-$N" --pattern Kurd-Nakhsha.apk -O "$OUT.part" --clobber; } \
+    || gh release download --pattern Kurd-Nakhsha.apk -O "$OUT.part" --clobber \
+    || { rm -f "$OUT.part"; bad "نەمتوانی APKەکە لە GitHub دابەزێنم. دواتر بنووسە: kn apk"; return 1; }
+  SZ="$(stat -c %s "$OUT.part" 2>/dev/null || wc -c < "$OUT.part")"
+  [ "${SZ:-0}" -gt 1000000 ] || { rm -f "$OUT.part"; bad "ئەو APKەی دابەزی تەواو نییە (${SZ:-0} بایت). دواتر بنووسە: kn apk"; return 1; }
+  mv -f "$OUT.part" "$OUT"
+  ok "APK خرایە public/Kurd-Nakhsha.apk ($((SZ / 1048576)) MB)"
+  if cp -f "$OUT" "$DL/Kurd-Nakhsha-new.apk" 2>/dev/null; then ok "APKی نوێ لە Downloads: Kurd-Nakhsha-new.apk"
+  else printf '\033[33m! نەمتوانی APKەکە بخەمە Downloads. لە سایتەکە دایبەزێنە.\033[0m\n'; fi
+  return 0
+}
+
+if [ "$MODE" = apk ]; then
+  check_repo
+  if build_apk; then deploy_vercel; printf '\n✅ تەواو. APKی نوێ لە Downloads ـە (Kurd-Nakhsha-new.apk) و لەسەر سایتەکەشە.\n'; exit 0
+  else printf '\n\033[31m✗ APKی نوێ دانەنرا. سایتەکە دەستی لێنەدرا.\033[0m\n'; exit 1; fi
+fi
+
 # ---------- kn voices (v64) ----------
 AUDIO='mp3|m4a|aac|ogg|opus|wav|webm'
 LIMITS="20 30 40 50 60 70 80 90 100 110 120"
@@ -92,7 +142,7 @@ limit_$n"; done
     printf '%s\n' "$KEYS" | grep -qx "$stem" || continue
     [ -n "${PICK[$stem]:-}" ] && continue
     PICK[$stem]="$f"; ORDER="$ORDER $stem"
-  done < <(find "$DL" -maxdepth 1 -type f -printf '%T@\t%p\n' 2>/dev/null | sort -rn)
+  done < <(find -L "$DL/" -maxdepth 1 -type f -printf '%T@\t%p\n' 2>/dev/null | sort -rn)
   [ -n "$ORDER" ] || die "لە Downloads هیچ فایلێکی دەنگ بە ناوی دروست نییە. ناوەکان دەبێت وەک ئەمانە بن: limit_50.mp3 ، limit_120.mp3"
 
   NEWL=""; CHANGED=""; SAME=0
@@ -213,6 +263,8 @@ done
 
 step "ناردن بۆ GitHub"
 git add -A || die "git add سەرنەکەوت."
+# v65: does this zip change the Android app? Then GitHub builds a new APK after the push.
+APPCH="$(git diff --cached --name-only | grep -E "$ANDROID_PATHS" || true)"
 if git diff --cached --quiet; then
   ok "هیچ گۆڕانکارییەک نییە بۆ commit"
 else
@@ -220,6 +272,11 @@ else
   ok "commit: $VER"
 fi
 push_github
+APK_FAIL=0
+if [ -n "$APPCH" ]; then
+  ok "ئەپی ئەندرۆید گۆڕاوە، APKی نوێ پێویستە"
+  build_apk "$(git rev-parse HEAD)" || APK_FAIL=1
+fi
 deploy_vercel
 
 step "پشکنینی وەشانی سەر سایتەکە"
@@ -228,4 +285,9 @@ WANT="$(echo "$VER" | tr -dc 0-9)"
 if [ -n "$LIVE" ] && [ "$LIVE" = "$WANT" ]; then ok "سایتەکە ئێستا وەشانی $LIVE ـە 🎉"
 elif [ -n "$LIVE" ]; then printf '\033[33m! سایتەکە هێشتا %s نیشان دەدات. چەند چرکەیەکی تر جارێکی تر سەیری بکە.\033[0m\n' "$LIVE"
 else printf '\033[33m! نەمتوانی وەشانی سایتەکە بخوێنمەوە، خۆت سەیری بکە: %s\033[0m\n' "$SITE"; fi
+if [ "$APK_FAIL" = 1 ]; then
+  printf '\n\033[31m✗ وێبەکە (web %s) بڵاو کرایەوە، بەڵام APKی نوێ نەهات. هۆکارەکە لە سەرەوەیە. کە چاک بوو بنووسە: kn apk\033[0m\n' "$WANT"
+  exit 1
+fi
+[ -n "$APPCH" ] && printf '\n📱 APKی نوێ لە Downloads ـە: Kurd-Nakhsha-new.apk ، بیکەرەوە و دایبمەزرێنە.\n'
 printf '\n✅ تەواو. لە ئەپەکەدا مێنیو ☰ بکەرەوە، دەبێت بنووسرێت: web %s\n' "$WANT"
