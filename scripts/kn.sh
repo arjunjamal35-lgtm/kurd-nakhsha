@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # kn: puts the newest Kurd-Nakhsha-vNN.zip from Downloads on GitHub and on Vercel.
 # Install once (Termux):
-#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v62.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
+#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v63.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
 # Then each time: kn
 set -u
 REPO="$HOME/kurd-nakhsha"

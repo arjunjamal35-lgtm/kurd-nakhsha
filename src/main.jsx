@@ -6,7 +6,7 @@ import {
   ArrowUp, CornerUpLeft, CornerUpRight, ArrowUpLeft, ArrowUpRight, Undo2, RotateCw, Car, Moon, Sun,
   Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft,
   Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
-  Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon,
+  Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
@@ -21,7 +21,7 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '62'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '63'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 11; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -688,8 +688,10 @@ function App() {
   // v60: three sound modes: 'voice' (words), 'chime' (only the bell), 'off'. Old 'kw-voice' false = off.
   const [soundMode, setSoundMode] = useStored('kw-sound', (() => { try { return localStorage.getItem('kw-voice') === 'false' ? 'off' : 'voice'; } catch { return 'voice'; } })());
   const voiceOn = soundMode !== 'off';
-  useEffect(() => { setChimeOnly(soundMode === 'chime'); }, [soundMode]);
-  const nextSound = () => { const n = soundMode === 'voice' ? 'chime' : soundMode === 'chime' ? 'off' : 'voice'; setSoundMode(n); flash(n === 'voice' ? 'دەنگی ڕێنمایی چالاکە' : n === 'chime' ? 'تەنها زەنگ، بەبێ قسە' : 'دەنگ کوژایەوە'); };
+  useEffect(() => { setChimeOnly(soundMode === 'chime'); setChimeAlways(soundMode === 'both'); }, [soundMode]);
+  // v63: four choices: speech / speech and bell / bell only / silent
+  const SOUND_ORDER = ['voice', 'both', 'chime', 'off'];
+  const nextSound = () => { const n = SOUND_ORDER[(SOUND_ORDER.indexOf(soundMode) + 1) % SOUND_ORDER.length]; setSoundMode(n); flash(n === 'voice' ? 'دەنگی ڕێنمایی چالاکە' : n === 'both' ? 'قسە و زەنگ پێکەوە' : n === 'chime' ? 'تەنها زەنگ، بەبێ قسە' : 'دەنگ کوژایەوە'); };
   // v60: where the voice goes in the Android app with Bluetooth: 'nav' = like music, the radio/music only gets quieter (default);
   // 'auto' = as a phone call (for cars that only play the phone while the stereo is on the radio)
   const [voiceOut, setVoiceOut] = useStored('kw-voice-out', 'nav');
@@ -907,7 +909,9 @@ function App() {
   /* ----- keep floating buttons right above whatever panel is open ----- */
   const rootRef = useRef(null);
   const [panelH, setPanelH] = useState(0);
-  const [homeMode, setHomeMode] = useState('normal'); // mini | normal | open
+  // v63: 'hidden' = the panel moved down out of the way (only a thin bar stays); remembered for next time
+  const [homeMode, setHomeModeRaw] = useState(() => { try { return localStorage.getItem('kw-home-hidden') === '1' ? 'hidden' : 'normal'; } catch { return 'normal'; } }); // hidden | mini | normal | open
+  const setHomeMode = useCallback((m) => { setHomeModeRaw(m); try { localStorage.setItem('kw-home-hidden', m === 'hidden' ? '1' : '0'); } catch { /* private mode */ } }, []);
   const [styleOpen, setStyleOpen] = useState(false); // v60: the map style card (normal / satellite / 3D, light / dark), on every screen
   useEffect(() => { setStyleOpen(false); }, [sheet]);
   useEffect(() => {
@@ -1788,7 +1792,8 @@ function App() {
     const ladder = usableDist(r.mode === 'car' ? (speedNow.current > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : [200, 100]);
     const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: spoken.current, along: n.along || 0, reports: reportsNow.current, alerted: alerted.current });
     const bellOnly = soundMode === 'chime';
-    const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '' }; };
+    const bellToo = soundMode === 'both';
+    const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}) }; };
     const vr = voiceRouteNow();
     const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: vr === 'nav' ? 'media' : vr, along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
     if (withRoute) {
@@ -2176,7 +2181,7 @@ function App() {
       case 'arrived': stopNav(); return true;
       case 'nav': flash('بۆ وەستاندنی ڕێنیشاندان دوگمەی ✕ دابگرە', 'warn'); return true;
       default:
-        if (homeMode !== 'normal') { setHomeMode('normal'); return true; }
+        if (homeMode !== 'normal' && homeMode !== 'hidden') { setHomeMode('normal'); return true; }
         return 'exit';
     }
   };
@@ -2297,7 +2302,7 @@ function App() {
           </div>
           {sheet === 'nav' && (
             <div className="kw-nav-side">
-              <button className={`kw-round kw-snd-${soundMode}`} onClick={nextSound} aria-label="دەنگ">{soundMode === 'voice' ? <Volume2 size={21} /> : soundMode === 'chime' ? <Bell size={20} /> : <VolumeX size={21} />}</button>
+              <button className={`kw-round kw-snd-${soundMode}`} onClick={nextSound} aria-label="دەنگ">{soundMode === 'voice' ? <Volume2 size={21} /> : soundMode === 'both' ? <span className="kw-snd-pair"><Volume2 size={17} /><Bell size={13} /></span> : soundMode === 'chime' ? <Bell size={20} /> : <VolumeX size={21} />}</button>
               <button className="kw-round" onClick={() => setStyleOpen(true)} aria-label="شێوازی نەخشە"><Layers size={21} /></button>
               <button className="kw-round" onClick={() => { setAlong({ cat: null, list: null }); setSheet('along'); }} aria-label="گەڕان بەدرێژایی ڕێگا"><Search size={20} /></button>
             </div>
@@ -2369,12 +2374,24 @@ function App() {
       )}
 
       {sheet === 'home' && (
+        homeMode === 'hidden' ? (
+        <div className="kw-sheet kw-home kw-home-hidden">
+          <Grab onTap={() => setHomeMode('normal')} onUp={() => setHomeMode('normal')} />
+          <div className="kw-home-bar">
+            <button className="kw-home-bar-search" onClick={() => setSheet('search')}><Search size={19} /><span>بۆ کوێ دەچیت؟</span></button>
+            <button className="kw-home-toggle" onClick={() => setHomeMode('normal')} aria-label="هێنانەوەی داشبۆرد"><ChevronUp size={22} /></button>
+          </div>
+        </div>
+        ) : (
         <div className="kw-sheet kw-home">
-          <Grab
-            onTap={() => setHomeMode(homeMode === 'open' ? 'normal' : 'open')}
-            onUp={() => setHomeMode(homeMode === 'mini' ? 'normal' : 'open')}
-            onDown={() => setHomeMode(homeMode === 'open' ? 'normal' : 'mini')}
-          />
+          <div className="kw-home-top">
+            <Grab
+              onTap={() => setHomeMode(homeMode === 'open' ? 'normal' : 'open')}
+              onUp={() => setHomeMode(homeMode === 'mini' ? 'normal' : 'open')}
+              onDown={() => setHomeMode(homeMode === 'open' ? 'normal' : homeMode === 'normal' ? 'mini' : 'hidden')}
+            />
+            <button className="kw-home-toggle kw-home-down" onClick={() => setHomeMode('hidden')} aria-label="داخستنی داشبۆرد"><ChevronDown size={22} /></button>
+          </div>
           <div className="kw-searchbar">
             <button className="kw-searchbar-btn" onClick={() => setSheet('search')}><Search size={22} /><span>بۆ کوێ دەچیت؟</span></button>
             {sttOn && <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>}
@@ -2426,6 +2443,7 @@ function App() {
           {homeMode === 'normal' && recents.length > 0 && <button className="kw-link" onClick={() => setHomeMode('open')}>شوێنە دواییەکان ({recents.length})</button>}
           {homeMode !== 'mini' && recents.length === 0 && <p className="kw-hint">بۆ دیاریکردنی شوێن، پەنجە لەسەر نەخشە ڕابگرە.</p>}
         </div>
+        )
       )}
 
       {sheet === 'saved' && (
@@ -2719,8 +2737,8 @@ function App() {
             <button className="kw-setting" onClick={() => setSheet('saved')}><span><Download size={19} /> ڕێگا پاشەکەوتکراوەکان</span><small>{savedRoutes.length ? `${savedRoutes.length} ڕێگا` : 'هیچ نییە'}</small></button>
             {NATIVE && <React.Suspense fallback={null}><OfflineMap native={NATIVE} flash={flash} nav={!!nav} onOldApp={openApkDownload} /></React.Suspense>}
             <button className="kw-setting" onClick={() => setSheet('voice')}><span><AudioLines size={19} /> دەنگی کوردی</span><small>{voiceInfo.ready}/{voiceInfo.total} ئامادەیە</small></button>
-            <div className="kw-setting"><span>{soundMode === 'voice' ? <Volume2 size={19} /> : soundMode === 'chime' ? <Bell size={19} /> : <VolumeX size={19} />} ڕێنمایی دەنگی</span>
-              <div className="kw-seg">{[['voice', 'قسە'], ['chime', 'تەنها زەنگ'], ['off', 'بێدەنگ']].map(([k, l]) => <button key={k} className={soundMode === k ? 'on' : ''} onClick={() => setSoundMode(k)}>{l}</button>)}</div>
+            <div className="kw-setting"><span>{soundMode === 'chime' ? <Bell size={19} /> : soundMode === 'off' ? <VolumeX size={19} /> : <Volume2 size={19} />} ڕێنمایی دەنگی</span>
+              <div className="kw-seg kw-seg-4">{[['voice', 'قسە'], ['both', 'قسە و زەنگ'], ['chime', 'تەنها زەنگ'], ['off', 'بێدەنگ']].map(([k, l]) => <button key={k} className={soundMode === k ? 'on' : ''} onClick={() => setSoundMode(k)}>{l}</button>)}</div>
             </div>
             {KnAudio && (
               <div className="kw-setting kw-voice-out"><span><Waves size={19} /> دەنگ لە ئۆتۆمبێل (بلوتوس)</span>

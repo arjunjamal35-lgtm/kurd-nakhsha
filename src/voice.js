@@ -228,6 +228,9 @@ const toNative = (r, bt) => (r === 'nav' ? 'media' : r === 'auto' ? (bt ? 'call'
 let chimeOnly = false;
 export function setChimeOnly(on) { chimeOnly = !!on; }
 export const chimeOnlyNow = () => chimeOnly;
+// v63: "speech and bell": every spoken prompt starts with its bell
+let chimeAlways = false;
+export function setChimeAlways(on) { chimeAlways = !!on; }
 const CHIME_FILE = { camera: '/sounds/chime-camera.wav', bump: '/sounds/chime-bump.wav', default: '/sounds/chime-default.wav' };
 function nativeUrls(keys, bell) {
   if (navigator.onLine === false) return null; // v51: the old app's player downloads each clip
@@ -327,6 +330,7 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
   if (interrupt) stopVoice();
   const gen = generation;
   if (chimeOnly && !force) { keys = []; bell = bell || 'default'; useTts = false; }
+  else if (chimeAlways && !force && keys && keys.length) bell = bell || 'default';
   const work = async () => {
     if (gen !== generation) return;
     if (valid && !valid()) return;

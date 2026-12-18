@@ -54,14 +54,14 @@ export function snapToLine(p, coords, cum, hint = 0) {
 // Point at a given distance along a polyline (used by demo drive)
 export function pointAlong(coords, cum, d) {
   if (d <= 0) return { p: coords[0], i: 0 };
-  for (let i = 1; i < coords.length; i++) {
-    if (cum[i] >= d) {
-      const seg = cum[i] - cum[i - 1] || 1;
-      const t = (d - cum[i - 1]) / seg;
-      return { p: [coords[i - 1][0] + t * (coords[i][0] - coords[i - 1][0]), coords[i - 1][1] + t * (coords[i][1] - coords[i - 1][1])], i: i - 1 };
-    }
-  }
-  return { p: coords[coords.length - 1], i: coords.length - 2 };
+  // v63: binary search (a long route has thousands of points and this runs many times a second)
+  if (!(cum[cum.length - 1] >= d)) return { p: coords[coords.length - 1], i: coords.length - 2 };
+  let lo = 1, hi = cum.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] >= d) hi = mid; else lo = mid + 1; }
+  const i = lo;
+  const seg = cum[i] - cum[i - 1] || 1;
+  const t = (d - cum[i - 1]) / seg;
+  return { p: [coords[i - 1][0] + t * (coords[i][0] - coords[i - 1][0]), coords[i - 1][1] + t * (coords[i][1] - coords[i - 1][1])], i: i - 1 };
 }
 
 export function fmtDist(m) {
@@ -77,6 +77,11 @@ export function fmtDuration(sec) {
   return m ? `${h} کاتژمێر ${m} خ` : `${h} کاتژمێر`;
 }
 
+// v63: one shared formatter (making a new one each time was slow on phones)
+let clockFmt = null, clockKey = NaN, clockTxt = '';
 export function fmtClock(date) {
-  return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  const k = Math.floor(+date / 60000); // the same minute: the same text
+  if (k === clockKey) return clockTxt;
+  try { clockFmt = clockFmt || new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }); clockTxt = clockFmt.format(date); } catch { clockTxt = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+  clockKey = k; return clockTxt;
 }

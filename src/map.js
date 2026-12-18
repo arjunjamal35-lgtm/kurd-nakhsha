@@ -118,7 +118,7 @@ function buildingSource(map) {
   const l = (map.getStyle()?.layers || []).find((x) => x['source-layer'] === 'building' && x.source);
   return l ? l.source : null;
 }
-function applyRelief(map, { theme, sat, view3d, online }) {
+function applyRelief(map, { theme, sat, view3d, online, nav }) {
   const add = (id, maxzoom) => { if (!map.getSource(id)) map.addSource(id, { type: 'raster-dem', tiles: [DEM_TILES], tileSize: 256, encoding: 'terrarium', maxzoom, attribution: DEM_ATTR }); };
   try {
     // soft hill shading, under the roads and names; v59: only in the 3D view (in the normal view it made the
@@ -154,7 +154,9 @@ function applyRelief(map, { theme, sat, view3d, online }) {
       map.setPaintProperty('kw-buildings-3d', 'fill-extrusion-color', theme === 'dark' ? '#2f3a4c' : '#dcd8d2');
     }
     // 3D mountains and valleys (only in the 3D view, and only with internet)
-    if (view3d && online) {
+    // v63: not while navigating: turning them on mid-trip redrew the whole map (it went dark for a moment
+    // on the phone) and every camera move cost far more; the tilt, 3D buildings and sky stay
+    if (view3d && online && !nav) {
       add('kw-dem', 14);
       map.setTerrain({ source: 'kw-dem', exaggeration: 1.25 });
     } else if (map.getTerrain?.()) map.setTerrain(null);
@@ -185,7 +187,9 @@ export function createMap(container, center, handlers) {
 
   let theme = 'light';
   let view3d = false; // v58
-  const relief = () => applyRelief(map, { theme, sat: satOn, view3d, online: typeof navigator === 'undefined' || navigator.onLine !== false });
+  let navOn = false;
+  const setNav = (on) => { if (navOn === on) return; navOn = on; if (view3d) whenReady(relief); };
+  const relief = () => applyRelief(map, { theme, sat: satOn, view3d, nav: navOn, online: typeof navigator === 'undefined' || navigator.onLine !== false });
   let loaded = false;
   const pending = [];
   const whenReady = (fn) => (loaded ? fn() : pending.push(fn));
@@ -249,10 +253,56 @@ export function createMap(container, center, handlers) {
 
   /* markers */
   let userMarker = null, userKind = null, destMarker = null, friendMarker = null;
-  let navOn = false;
   let routeLabels = [];
   let arrowsFor = null; // v59: the route the arrows were drawn for
-  const reportMarkers = new Map();
+  const reportMarkers = new Map(); // id -> marker (made only when it is first shown)
+  // v63: only the reports in view are on the map. Each marker on the map is moved by hand on every frame
+  // (hundreds of bumps and cameras around a city made the phone slow while the map moved).
+  const reportData = new Map(); // id -> { r, html, popup }
+  const MAX_SHOWN = 160;
+  let focusReport = null;
+  const showMarker = (id, d) => {
+    let m = reportMarkers.get(id);
+    if (!m) {
+      m = new maplibregl.Marker({ element: el('kw-report-wrap', d.html), anchor: 'bottom' }).setLngLat(ll(d.r.pos));
+      m._kwHtml = d.html; reportMarkers.set(id, m);
+    } else if (m._kwHtml !== d.html) { m.getElement().innerHTML = d.html; m._kwHtml = d.html; }
+    if (m._kwPop !== d.popup) {
+      const cur = m.getPopup();
+      if (cur) cur.setHTML(d.popup);
+      else m.setPopup(new maplibregl.Popup({ offset: 30, closeButton: false, maxWidth: '240px' }).setHTML(d.popup));
+      m._kwPop = d.popup;
+    }
+    if (!m._kwOn) { m.addTo(map); m._kwOn = true; }
+    return m;
+  };
+  const hideMarker = (m) => { if (m._kwOn && !m.getPopup()?.isOpen()) { m.remove(); m._kwOn = false; } };
+  const cullReports = () => {
+    if (!reportData.size && !reportMarkers.size) return;
+    let b; try { b = map.getBounds(); } catch { return; }
+    const padY = (b.getNorth() - b.getSouth()) * 0.25, padX = (b.getEast() - b.getWest()) * 0.25;
+    const s = b.getSouth() - padY, n = b.getNorth() + padY, w = b.getWest() - padX, e = b.getEast() + padX;
+    const z = map.getZoom(); const c = map.getCenter();
+    let pick = [];
+    for (const [id, d] of reportData) {
+      const [la, ln] = d.r.pos;
+      if (id === focusReport || (la >= s && la <= n && ln >= w && ln <= e && (z >= 12.5 || d.r.type !== 'bump'))) pick.push(id);
+    }
+    if (pick.length > MAX_SHOWN) {
+      const dist = (id) => { const [la, ln] = reportData.get(id).r.pos; return (la - c.lat) ** 2 + ((ln - c.lng) * Math.cos(c.lat * Math.PI / 180)) ** 2; };
+      pick = pick.map((id) => [id, id === focusReport ? -1 : dist(id)]).sort((x, y) => x[1] - y[1]).slice(0, MAX_SHOWN).map((x) => x[0]);
+    }
+    const want = new Set(pick);
+    for (const [id, m] of reportMarkers) if (!want.has(id)) hideMarker(m);
+    for (const id of pick) showMarker(id, reportData.get(id));
+  };
+  let cullAt = 0, cullTimer = null;
+  map.on('move', () => {
+    const now = Date.now();
+    if (now - cullAt > 450) { cullAt = now; cullReports(); }
+    else if (!cullTimer) cullTimer = setTimeout(() => { cullTimer = null; cullAt = Date.now(); cullReports(); }, 460);
+  });
+  map.on('moveend', () => { cullAt = Date.now(); cullReports(); });
 
   return {
     map,
@@ -314,24 +364,10 @@ export function createMap(container, center, handlers) {
     setReports(list, render) {
       const keep = new Set(list.map((r) => r.id));
       for (const [id, m] of reportMarkers) if (!keep.has(id)) { m.remove(); reportMarkers.delete(id); }
-      list.forEach((r) => {
-        const { html, popup } = render(r);
-        let m = reportMarkers.get(r.id);
-        if (!m) {
-          m = new maplibregl.Marker({ element: el('kw-report-wrap', html), anchor: 'bottom' }).setLngLat(ll(r.pos)).addTo(map);
-          m._kwHtml = html;
-          reportMarkers.set(r.id, m);
-        } else if (m._kwHtml !== html) { // e.g. a camera's speed limit was changed: redraw it now
-          m.getElement().innerHTML = html; m._kwHtml = html;
-        }
-        // v46: only touch the card when its text changed, and keep an open card open
-        if (m._kwPop !== popup) {
-          const cur = m.getPopup();
-          if (cur) cur.setHTML(popup);
-          else m.setPopup(new maplibregl.Popup({ offset: 30, closeButton: false, maxWidth: '240px' }).setHTML(popup));
-          m._kwPop = popup;
-        }
-      });
+      reportData.clear();
+      // v46: a marker already shown only changes when its drawing or card text changed (an open card stays open)
+      list.forEach((r) => { const { html, popup } = render(r); reportData.set(r.id, { r, html, popup }); });
+      cullReports();
     },
     // red stretches of road where someone reported traffic
     setTraffic(lines) {
@@ -345,7 +381,7 @@ export function createMap(container, center, handlers) {
         map.getSource('traffic')?.setData({ type: 'FeatureCollection', features: lines.filter((c) => c.length > 1).map((c) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c.map(ll) } })) });
       });
     },
-    closePopups() { for (const m of reportMarkers.values()) if (m.getPopup()?.isOpen()) m.togglePopup(); },
+    closePopups() { focusReport = null; for (const m of reportMarkers.values()) if (m.getPopup()?.isOpen()) m.togglePopup(); },
     fitRoutes(list) {
       if (!list.length) return;
       let w = 180, s = 90, e = -180, n = -90;
@@ -362,13 +398,18 @@ export function createMap(container, center, handlers) {
     },
     // navigation camera: heading-up, tilted, user in the lower part of the screen
     followNav(pos, heading, speedKmh, mode) {
-      navOn = true;
+      setNav(true);
       const h = map.getContainer().clientHeight;
       const zoom = mode === 'foot' ? 18 : speedKmh > 80 ? 15.6 : speedKmh > 45 ? 16.4 : 17.2;
+      // v63: standing still: no new camera move (the map would redraw for nothing)
+      const c = map.getCenter(), b = heading || map.getBearing();
+      const moved = Math.hypot((c.lat - pos[0]) * 111320, (c.lng - pos[1]) * 111320 * Math.cos(pos[0] * Math.PI / 180));
+      const turn = Math.abs(((b - map.getBearing() + 540) % 360) - 180);
+      if (!map.isMoving() && moved < 1.5 && turn < 2 && Math.abs(map.getZoom() - zoom) < 0.05 && Math.abs(map.getPitch() - (view3d ? 62 : 58)) < 1) return;
       map.easeTo({ center: ll(pos), bearing: heading || map.getBearing(), pitch: view3d ? 62 : 58, zoom, padding: { top: Math.round(h * 0.42), bottom: 90, left: 0, right: 0 }, duration: 950, easing: (t) => t });
     },
     followFree(pos, zoom, bottom = 0) {
-      navOn = false;
+      setNav(false);
       map.easeTo({ center: ll(pos), zoom: Math.max(map.getZoom(), zoom || 15), pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: Math.round(bottom), left: 0, right: 0 }, duration: 800 });
     },
     // admin list: go to a report and open its card
@@ -376,18 +417,18 @@ export function createMap(container, center, handlers) {
       map.flyTo({ center: ll(pos), zoom: 17, pitch: 0, bearing: 0 });
       let tries = 0;
       const open = () => {
-        let m = reportMarkers.get(id);
-        if (!m) { // the same place may be shown from another source (OSM / app list): take the closest marker
+        let key = reportData.has(id) ? id : null;
+        if (!key) { // the same place may be shown from another source (OSM / app list): take the closest one
           let best = 60;
-          for (const mk of reportMarkers.values()) { const p = mk.getLngLat(); const d = Math.hypot((p.lat - pos[0]) * 111320, (p.lng - pos[1]) * 111320 * Math.cos(pos[0] * Math.PI / 180)); if (d < best) { best = d; m = mk; } }
+          for (const [k, d] of reportData) { const p = d.r.pos; const dd = Math.hypot((p[0] - pos[0]) * 111320, (p[1] - pos[1]) * 111320 * Math.cos(pos[0] * Math.PI / 180)); if (dd < best) { best = dd; key = k; } }
         }
-        if (m) { if (!m.getPopup()?.isOpen()) m.togglePopup(); return; }
+        if (key) { focusReport = key; const m = showMarker(key, reportData.get(key)); if (!m.getPopup()?.isOpen()) m.togglePopup(); return; }
         if (++tries < 20) setTimeout(open, 200);
       };
       map.once('moveend', () => setTimeout(open, 150));
     },
     flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: view3d ? 45 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
-    resetView() { navOn = false; map.easeTo({ pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
+    resetView() { setNav(false); map.easeTo({ pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
     // v46: a friend's car (live trip link)
     setFriend(pos) {
       if (!pos) { friendMarker?.remove(); friendMarker = null; return; }
