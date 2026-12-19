@@ -1,11 +1,11 @@
 rules_version = '2';
-// Kurd Nakhsha v46 — paste this whole file in Firebase console → Firestore Database → Rules, then Publish.
-// Put your own Google email (the admin) in place of ADMIN_EMAIL below, in small letters.
+// Kurd Nakhsha v67 — paste this whole file in Firebase console → Firestore Database → Rules, then Publish.
+// The admin's Google email is already filled in below (small letters).
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAdmin() {
       return request.auth != null && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() == 'ADMIN_EMAIL';
+        && request.auth.token.email.lower() == 'barzan.j.kareem@gmail.com';
     }
     // the choices each report type may carry (the same list as REPORT_SUBS in src/shared.js)
     function subsFor(t) {

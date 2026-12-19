@@ -22,13 +22,13 @@ function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشە
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly, setChimeAlways } from './voice.js';
-import { buildNavPlan, markSpoken, routeLimits } from './navplan.js';
+import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.10'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.11'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -53,10 +53,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '66'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '67'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 12; // v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 13; // v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -1534,7 +1534,7 @@ function App() {
       if (!first) return;
       const toNext = first.along;
       const t = matchingClip(toNext);
-      const key = `${route.id}-1-${route.distance}`;
+      const key = stepKey(route, first, 1); // v67: the same key the trip uses (was a different one, so the first turn was said twice)
       if (t && toNext > MODES[route.mode].near * 1.3 && toNext <= (route.mode === 'car' ? 1050 : 350)) {
         say([distKey(t), ...maneuverKeys(first)]);
         spoken.current[key + 'f'] = 1;
@@ -2035,7 +2035,7 @@ function App() {
     if (!cloud.on) { flash('ئەمە پێویستی بە ئینتەرنێت هەیە', 'warn'); return; }
     if (!navInfo || !(navView?.pos || pos)) return;
     try {
-      const until = Date.now() + Math.min(6 * 3600e3, navInfo.remainingSec * 1500 + 30 * 60e3);
+      const until = Date.now() + Math.min(6 * 3600e3 - 10 * 60e3, navInfo.remainingSec * 1500 + 30 * 60e3); // v67: kept under Firebase's 6 h limit (a phone clock a second fast was refused)
       const id = await startTrip({ ...tripInfo(), until });
       setTrip({ id, until });
       const text = `گەشتەکەم بە زیندوویی ببینە، تا ${fmtClock(navInfo.eta)} دەگەمە ${place?.name || 'شوێنی مەبەست'}:\n${SITE}/?trip=${id}`;
@@ -2242,6 +2242,8 @@ function App() {
   useEffect(() => {
     let y0 = null, box = null, d = 0;
     const start = (e) => {
+      // v67: never during a trip (pulling down in the menu reloaded the page and the trip was lost)
+      if (navNow.current) { y0 = null; return; }
       box = e.target.closest?.('.kw-full-body, .kw-drawer, .kw-ptr-zone');
       if (!box || box.scrollTop > 0 || e.touches.length !== 1) { y0 = null; return; }
       y0 = e.touches[0].clientY; d = 0;
@@ -2874,7 +2876,7 @@ function App() {
               <li>⭐ شوێنە دڵخوازەکانت لە سەرەوەی پەڕەکەن، بە یەک دەست لێدان ڕێگا دەدۆزیتەوە</li>
               <li>🛣️ تا ٣ ڕێگا پیشان دەدرێت، باشترینیان خۆکار هەڵدەبژێردرێت</li>
               <li>🚦 سنووری خێرایی ڕێگاکە دەبینیت و بە دەنگ پێت دەگوترێت</li>
-              <li>⛰️ چیاکان دیارترن، و دوگمەی 3D بینای سێ ڕەهەندی پیشان دەدات</li>
+              <li>🏙️ دوگمەی 3D نەخشەکە لار دەکات و بینای سێ ڕەهەندی پیشان دەدات</li>
             </ul>
             <div className="kw-news-btns">
               <button className="kw-news-go" onClick={() => { setNewsSeen('v58'); setView3d(true); }}>3D تاقی بکەرەوە</button>
@@ -2885,7 +2887,7 @@ function App() {
       )}
       {apkOld && !nav && (
         <div className="kw-apkup" role="alert">
-          <span>📲 وەشانی نوێ: نەخشەی بێ ئینتەرنێت</span>
+          <span>📲 وەشانێکی نوێی ئەپەکە هەیە</span>
           <button className="kw-apkup-go" onClick={openApkDownload}>نوێکردنەوە</button>
           <button className="kw-apkup-x" onClick={() => setApkSkip(apkNewest)} aria-label="داخستن"><X size={18} /></button>
         </div>

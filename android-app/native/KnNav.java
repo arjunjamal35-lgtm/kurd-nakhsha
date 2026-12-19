@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
+ * v67: the waiting prompts (queue) are only changed on the main thread (a rare crash with the screen locked).
  * v54: spoken directions with the phone locked or the app in the background.
  *
  * While the app is on screen the web page speaks, as before. When a trip starts, the page hands
@@ -225,7 +226,7 @@ public class KnNav extends Plugin {
         announceOn = p.optBoolean("announce", true);
         if (p.has("limitSaid")) limSaid = p.optInt("limitSaid", limSaid);
         speedingText = p.optString("speedingText", "");
-        if (newRoute) { said.clear(); queue.clear(); }
+        if (newRoute) { said.clear(); main.post(queue::clear); } // v67: the queue is only touched on the main thread
         armed = p.optBoolean("on", true) && lat.length >= 2;
     }
 
@@ -250,7 +251,7 @@ public class KnNav extends Plugin {
     void disarm() {
         armed = false;
         prompts.clear();
-        queue.clear();
+        main.post(queue::clear); // v67: the queue is only touched on the main thread (this runs on the plugin thread)
     }
 
     /* ---------------- GPS ---------------- */
