@@ -2,7 +2,7 @@
 // - pages: always fresh from the internet, the last copy is used when there is no internet
 // - built files, icons, sounds and voice clips: kept on the phone
 // - map tiles (OpenFreeMap): the ones you have seen, plus "save the map for this route", kept on the phone
-const STATIC = 'kn-static-v2';
+const STATIC = 'kn-static-v3'; // v67: new name, so a download page wrongly kept as "/" is thrown away
 const DATA = 'kn-data-v1';
 const TILES = 'kn-tiles-v1';
 const KEEP = [STATIC, DATA, TILES];
@@ -74,7 +74,9 @@ self.addEventListener('fetch', (e) => {
   if (url.hostname === 'tiles.openfreemap.org') { e.respondWith(tile(req)); return; }
   if (url.origin !== location.origin) return;
   const p = url.pathname;
-  if (req.mode === 'navigate') { e.respondWith(networkFirst(req, STATIC, '/')); return; }
+  // v67: only the app's own page is kept as "/" (opening download.html used to replace it, so the app opened
+  // offline showed the download page); other pages are kept under their own address
+  if (req.mode === 'navigate') { e.respondWith(networkFirst(req, STATIC, p === '/' || p === '/index.html' ? '/' : undefined)); return; }
   if (p === '/version.json' || p.startsWith('/api/stt') || p.startsWith('/api/geo') || p.startsWith('/api/resolve') || p.startsWith('/api/overpass')) return; // always live
   if (p === '/api/hazards' || p.endsWith('.json')) { e.respondWith(networkFirst(req, DATA)); return; }
   if (p.startsWith('/api/')) return;

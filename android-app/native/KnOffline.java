@@ -64,7 +64,7 @@ import java.util.zip.GZIPInputStream;
  */
 @CapacitorPlugin(name = "KnOffline")
 public class KnOffline extends Plugin {
-    private static final String UA = "KurdNakhsha-Android/1.9 (offline map; +https://kurdwaze-barzan.vercel.app)";
+    private static final String UA = "KurdNakhsha-Android/1.11 (offline map; +https://kurdwaze-barzan.vercel.app)";
     static final String MAP = "iraq.pmtiles";
     static final String ROADS = "roads.tar";
     static final String PLACES = "places.tsv";
