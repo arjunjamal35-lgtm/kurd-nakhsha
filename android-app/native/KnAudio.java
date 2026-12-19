@@ -255,6 +255,8 @@ public class KnAudio extends Plugin {
         try {
             if (player != null) { try { player.release(); } catch (Exception ignored) { } }
             player = new MediaPlayer();
+            // v66: keep the phone's processor awake until the clip has finished (screen off, phone locked)
+            try { player.setWakeMode(getContext(), android.os.PowerManager.PARTIAL_WAKE_LOCK); } catch (Exception ignored) { }
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(usage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)

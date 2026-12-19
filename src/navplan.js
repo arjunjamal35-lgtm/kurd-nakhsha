@@ -1,7 +1,7 @@
 // v54: everything said on a trip, worked out ahead of time, for the Android side of the app (KnNav).
 // When the screen is locked, Android may pause the map page; KnNav then speaks these prompts itself from
 // the phone's GPS. The rules are the same as the page's own (main.jsx, "progress, voice, off-route, arrival").
-import { snapToLine } from './geo.js';
+import { snapToLine, pointAlong, bearing } from './geo.js';
 
 // the place of the turn, as the page keys what it has already said
 export const stepKey = (route, st, i) => (st.maneuver?.location ? `${st.maneuver.location[0].toFixed(4)},${st.maneuver.location[1].toFixed(4)}` : `${route.id}-${i}`);
@@ -56,7 +56,7 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     const id = 'h:' + rep.id;
     if (seen.has(id)) continue;
     seen.add(id);
-    hazards.push({ id, at: rs.along, keys: [`alert_${rep.type}`], chime: CHIME_OF(rep.type), type: rep.type });
+    hazards.push({ id, at: rs.along, keys: [`alert_${rep.type}`], chime: CHIME_OF(rep.type), type: rep.type, ...(rep.type === 'camera' && rep.limit > 0 ? { limit: rep.limit } : {}) });
   }
   hazards.sort((a, b) => a.at - b.at);
   // several bumps in a row: one bell is enough (as the page does)
@@ -76,4 +76,40 @@ export function markSpoken(ids, spoken, alerted) {
     if (id.startsWith('h:')) alerted[id.slice(2)] = 1;
     else spoken[id] = 1;
   }
+}
+
+/**
+ * v66: the speed limits of the roads ahead on the route, as [[from, to, km/h], …] (metres along the route),
+ * for KnNav, so "speed limit 60" and "you are too fast" are also said with the phone locked.
+ * waysNear(p) gives the roads with a known limit around a point (only the squares the page has fetched;
+ * where it gives none the limit is unknown and nothing is said). Same choice as the page's own: the closest
+ * road within 22 m, a road crossing the route counts as farther away, and the limit for the car's direction.
+ */
+export function routeLimits(route, along, waysNear, { ahead = 25000, step = 50 } = {}) {
+  const out = [];
+  const end = Math.min(route.distance ?? route.cum[route.cum.length - 1], along + ahead);
+  let cur = null;
+  for (let a = Math.max(0, along); a <= end; a += step) {
+    const p = pointAlong(route.coords, route.cum, a).p;
+    const q = pointAlong(route.coords, route.cum, Math.min(end + 30, a + 20)).p;
+    const h = bearing(p, q);
+    let best = null;
+    for (const w of waysNear(p)) {
+      if (!w.bb) { let s = 90, n = -90, west = 180, e = -180; for (const c of w.coords) { if (c[0] < s) s = c[0]; if (c[0] > n) n = c[0]; if (c[1] < west) west = c[1]; if (c[1] > e) e = c[1]; } w.bb = [s - 0.0003, n + 0.0003, west - 0.0004, e + 0.0004]; }
+      if (p[0] < w.bb[0] || p[0] > w.bb[1] || p[1] < w.bb[2] || p[1] > w.bb[3]) continue;
+      const sn = snapToLine(p, w.coords, w.cum);
+      if (sn.dist > 22) continue;
+      const i = Math.min(sn.index, w.coords.length - 2);
+      const segB = w.coords.length > 1 ? bearing(w.coords[i], w.coords[i + 1]) : h;
+      const diff = Math.abs(((segB - h + 540) % 360) - 180);
+      const score = sn.dist + (diff < 35 || diff > 145 ? 0 : 15);
+      const limit = (diff < 90 ? w.fwd : w.bwd) || w.limit;
+      if (!best || score < best.score) best = { score, limit };
+    }
+    const v = best?.limit || 0;
+    if (cur && cur[2] === v) cur[1] = a + step;
+    else { if (cur && cur[2]) out.push(cur); cur = [a, a + step, v]; }
+  }
+  if (cur && cur[2]) out.push(cur);
+  return out.map(([f, t, v]) => [Math.round(f), Math.round(t), v]);
 }

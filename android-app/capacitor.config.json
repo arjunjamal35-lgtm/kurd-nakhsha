@@ -11,6 +11,6 @@
   "android": {
     "backgroundColor": "#000914",
     "allowMixedContent": false,
-    "appendUserAgent": "KurdNakhsha-Android/1.9"
+    "appendUserAgent": "KurdNakhsha-Android/1.10"
   }
 }

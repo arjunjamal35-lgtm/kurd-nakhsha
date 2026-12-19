@@ -99,11 +99,7 @@ function recolor(map, theme) {
   }
 }
 
-/* ---------- v58: relief, 3D buildings, 3D terrain, sky ---------- */
-// Free height data: Terrain Tiles on AWS Open Data (terrarium PNG). Two sources: MapLibre draws terrain and
-// shading best from separate sources. The shading only reads small zooms (up to 12), so it costs little data.
-const DEM_TILES = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
-const DEM_ATTR = 'Terrain Tiles: Mapzen, USGS, NASA SRTM';
+/* ---------- v58: 3D buildings and sky (v64: no raised mountains, v66: no hill shading) ---------- */
 const SKY = {
   light: { 'sky-color': '#9ccbf2', 'horizon-color': '#e6f1fb', 'fog-color': '#eef0f2', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.6 },
   dark: { 'sky-color': '#0b1626', 'horizon-color': '#243650', 'fog-color': '#1b2433', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.75, 'atmosphere-blend': 0.4 },
@@ -118,23 +114,13 @@ function buildingSource(map) {
   const l = (map.getStyle()?.layers || []).find((x) => x['source-layer'] === 'building' && x.source);
   return l ? l.source : null;
 }
-function applyRelief(map, { theme, sat, view3d, online, nav }) {
-  const add = (id, maxzoom) => { if (!map.getSource(id)) map.addSource(id, { type: 'raster-dem', tiles: [DEM_TILES], tileSize: 256, encoding: 'terrarium', maxzoom, attribution: DEM_ATTR }); };
+function applyRelief(map, { theme, sat, view3d }) {
   try {
-    // soft hill shading, under the roads and names; v59: only in the 3D view (in the normal view it made the
-    // phone slow while the map moved over a long route), hidden on the aerial photo
-    if (online && view3d) {
-      add('kw-dem-hs', 12);
-      if (!map.getLayer('kw-hillshade')) {
-        map.addLayer({ id: 'kw-hillshade', type: 'hillshade', source: 'kw-dem-hs', maxzoom: 16, paint: { 'hillshade-exaggeration': 0.3, 'hillshade-illumination-anchor': 'map' } }, firstBaseLayerAbove(map, /^(road|highway|tunnel|bridge|transportation|aeroway|building)/));
-      }
-    }
-    if (map.getLayer('kw-hillshade')) {
-      map.setLayoutProperty('kw-hillshade', 'visibility', sat || !view3d ? 'none' : 'visible');
-      map.setPaintProperty('kw-hillshade', 'hillshade-shadow-color', theme === 'dark' ? '#060a12' : '#5a6470');
-      map.setPaintProperty('kw-hillshade', 'hillshade-highlight-color', theme === 'dark' ? '#2a3650' : '#ffffff');
-      map.setPaintProperty('kw-hillshade', 'hillshade-accent-color', theme === 'dark' ? '#0b1220' : '#7a828c');
-    }
+    // v66: no hill shading any more. Each piece of height data was prepared on the phone's graphics chip with a
+    // stop-and-wait step, so turning 3D on froze the map for a moment, longest with a long route on screen
+    // (zoomed out, tilted: dozens of pieces at once). The 3D view is now tilt, 3D buildings and sky only.
+    if (map.getLayer('kw-hillshade')) map.removeLayer('kw-hillshade');
+    if (map.getSource('kw-dem-hs')) map.removeSource('kw-dem-hs');
     // 3D buildings: use the style's own 3D layer when it has one, otherwise add ours
     const own3d = (map.getStyle()?.layers || []).some((l) => l.type === 'fill-extrusion' && l.id !== 'kw-buildings-3d');
     const bsrc = buildingSource(map);
@@ -153,12 +139,7 @@ function applyRelief(map, { theme, sat, view3d, online, nav }) {
       map.setLayoutProperty('kw-buildings-3d', 'visibility', view3d && !sat ? 'visible' : 'none');
       map.setPaintProperty('kw-buildings-3d', 'fill-extrusion-color', theme === 'dark' ? '#2f3a4c' : '#dcd8d2');
     }
-    // 3D mountains and valleys (only in the 3D view, and only with internet)
-    // v63: not while navigating: turning them on mid-trip redrew the whole map (it went dark for a moment
-    // on the phone) and every camera move cost far more; the tilt, 3D buildings and sky stay
-    // v64: no raised mountains at all. On a normal phone they froze the map for seconds when 3D was turned on,
-    // and close up the streets and names came out stretched and blurred (the height data is coarser than the
-    // street map). The 3D view is now the light one used while navigating: tilt, 3D buildings, shading, sky.
+    // v64: no raised mountains at all (they froze the map for seconds and blurred the streets close up)
     if (map.getTerrain?.()) map.setTerrain(null);
     if (view3d) { map.setSky?.(SKY[theme] || SKY.light); skyOn.add(map); }
     else if (skyOn.has(map)) { map.setSky?.(undefined); skyOn.delete(map); } // back to the style's own (none)
@@ -188,8 +169,12 @@ export function createMap(container, center, handlers) {
   let theme = 'light';
   let view3d = false; // v58
   let navOn = false;
-  const setNav = (on) => { if (navOn === on) return; navOn = on; if (view3d) whenReady(relief); };
-  const relief = () => applyRelief(map, { theme, sat: satOn, view3d, nav: navOn, online: typeof navigator === 'undefined' || navigator.onLine !== false });
+  const setNav = (on) => { overview = false; if (navOn === on) return; navOn = on; };
+  const relief = () => applyRelief(map, { theme, sat: satOn, view3d });
+  // v66: the whole route is on screen (routes card). Tilting it at 55 degrees pushed the route down behind the
+  // card and filled the top half with far-away sky, so it is tilted less there, and zoomed out a little.
+  let overview = false;
+  const OVERVIEW_PITCH = 40, OVERVIEW_ZOOM_OUT = 0.35;
   let loaded = false;
   const pending = [];
   const whenReady = (fn) => (loaded ? fn() : pending.push(fn));
@@ -315,7 +300,9 @@ export function createMap(container, center, handlers) {
       view3d = !!on;
       whenReady(() => {
         relief();
-        if (!navOn) map.easeTo({ pitch: on ? 55 : 0, duration: 700 });
+        if (navOn) return;
+        if (overview) map.easeTo({ pitch: on ? OVERVIEW_PITCH : 0, zoom: map.getZoom() + (on ? -OVERVIEW_ZOOM_OUT : OVERVIEW_ZOOM_OUT), duration: 700 });
+        else map.easeTo({ pitch: on ? 55 : 0, duration: 700 });
       });
     },
     is3d: () => view3d,
@@ -344,6 +331,7 @@ export function createMap(container, center, handlers) {
           if (trimFrom && i === activeIdx) coords = [trimFrom.pos, ...r.coords.slice(trimFrom.index + 1)];
           return { type: 'Feature', properties: { idx: i, active: i === activeIdx, mode }, geometry: { type: 'LineString', coordinates: coords.map(ll) } };
         });
+        if (!list.length) overview = false;
         map.getSource('routes')?.setData({ type: 'FeatureCollection', features });
         const act = mode === 'car' ? list[activeIdx] : null;
         if (act !== arrowsFor) {
@@ -394,7 +382,15 @@ export function createMap(container, center, handlers) {
       const H = window.innerHeight, sheet = !desktop && document.querySelector('.kw-sheet');
       const sh = sheet ? sheet.offsetHeight : 0; // its height, not its place: it is still sliding up now
       const below = sh > 0 && sh < H ? sh + 24 : Math.round(H * 0.46);
-      map.fitBounds([[w, s], [e, n]], { padding: { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 }, bearing: 0, pitch: 0, duration: 900, maxZoom: 17 });
+      const pad = { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 };
+      const cam = map.cameraForBounds([[w, s], [e, n]], { padding: pad, bearing: 0, maxZoom: 17 });
+      if (!cam) return;
+      // v66: the padding stays on the map (not only for this move), so a later tilt (3D) turns around the middle
+      // of the route, above the card, not around the middle of the screen
+      const a = maplibregl.MercatorCoordinate.fromLngLat([w, s]), b = maplibregl.MercatorCoordinate.fromLngLat([e, n]);
+      const mid = new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat();
+      overview = true;
+      map.easeTo({ center: mid, zoom: cam.zoom - (view3d ? OVERVIEW_ZOOM_OUT : 0), bearing: 0, pitch: view3d ? OVERVIEW_PITCH : 0, padding: pad, duration: 900 });
     },
     // navigation camera: heading-up, tilted, user in the lower part of the screen
     followNav(pos, heading, speedKmh, mode) {
@@ -414,7 +410,8 @@ export function createMap(container, center, handlers) {
     },
     // admin list: go to a report and open its card
     openReport(id, pos) {
-      map.flyTo({ center: ll(pos), zoom: 17, pitch: 0, bearing: 0 });
+      overview = false;
+      map.flyTo({ center: ll(pos), zoom: 17, pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
       let tries = 0;
       const open = () => {
         let key = reportData.has(id) ? id : null;
@@ -427,7 +424,7 @@ export function createMap(container, center, handlers) {
       };
       map.once('moveend', () => setTimeout(open, 150));
     },
-    flyTo(pos, zoom = 16) { map.flyTo({ center: ll(pos), zoom, pitch: view3d ? 45 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
+    flyTo(pos, zoom = 16) { overview = false; map.flyTo({ center: ll(pos), zoom, pitch: view3d ? 45 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); },
     resetView() { setNav(false); map.easeTo({ pitch: view3d ? 55 : 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 }); },
     // v46: a friend's car (live trip link)
     setFriend(pos) {

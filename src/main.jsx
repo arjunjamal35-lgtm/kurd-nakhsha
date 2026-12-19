@@ -22,13 +22,13 @@ function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشە
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly, setChimeAlways } from './voice.js';
-import { buildNavPlan, markSpoken } from './navplan.js';
+import { buildNavPlan, markSpoken, routeLimits } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.9'; // the number people see under WhatsApp (v.1)
+const SHOWN_VERSION = '1.10'; // the number people see under WhatsApp (v.1)
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -53,10 +53,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '65'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '66'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 11; // v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 12; // v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -712,6 +712,7 @@ function App() {
   // While it holds the trip and the page is hidden, the page says nothing, so nothing is said twice.
   const KnNav = useMemo(() => (NATIVE && KnAudio && window.Capacitor.isPluginAvailable?.('KnNav') ? nativePlugin('KnNav') : null), [KnAudio]);
   const navArmed = useRef(false);
+  const knLimits = useRef(false); // v66: the installed app says the speed limits itself while locked (app 1.10+)
   const pageQuiet = () => navArmed.current && typeof document !== 'undefined' && document.visibilityState === 'hidden';
   const speakNav = (keys, on) => { if (on && !pageQuiet()) say(keys); };
   const [showAdded, setShowAdded] = useState(false); // admin: list of cameras/bumps/checkpoints people added
@@ -1796,15 +1797,25 @@ function App() {
     const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}) }; };
     const vr = voiceRouteNow();
     const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: vr === 'nav' ? 'media' : vr, along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
+    // v66: the speed limits of the roads ahead (from the squares already fetched), so the speed warnings also work locked
+    if (r.mode === 'car') {
+      let limits = [];
+      try { limits = routeLimits(r, n.along || 0, limitWaysNear); } catch { /* no limits */ }
+      Object.assign(plan, { limits, tol: speedCfg?.tol ?? 5, warn: speedCfg?.warn !== false, announce: speedCfg?.announce !== false, limitSaid: limitSeen.current.said || 0 });
+      // the words for "you are too fast" when it is not recorded (Android's own voice says them, as the page does)
+      const sp = bellOnly ? {} : nativeShape(['speeding']);
+      if (sp.text) plan.speedingText = sp.text;
+    }
     if (withRoute) {
       plan.coords = r.coords;
-      const keys = bellOnly ? [] : ['arrive', 'rerouting', ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
+      const keys = bellOnly ? [] : ['arrive', 'rerouting', 'speeding', ...LIMIT_CLIPS.map((v) => `limit_${v}`), ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
       plan.clips = await nativeClips(keys);
       if (navNow.current?.route !== r) return; // the route changed while the clips were read
     }
     try {
       const res = await Promise.resolve(KnNav.plan({ plan: JSON.stringify(plan) }));
       navArmed.current = !!res?.armed;
+      knLimits.current = !!res?.limits;
       if (withRoute) planSent.current.route = tag;
       planSent.current.at = Date.now();
     } catch { navArmed.current = false; }
@@ -1822,7 +1833,7 @@ function App() {
       if (!navNow.current) return;
       if (document.visibilityState === 'hidden') { sendPlanRef.current(false); return; }
       // back on screen: mark what the phone said meanwhile, so the page does not say it again
-      Promise.resolve(KnNav.spoken()).then((d) => markSpoken(d?.ids, spoken.current, alerted.current)).catch(() => {});
+      Promise.resolve(KnNav.spoken()).then((d) => { markSpoken(d?.ids, spoken.current, alerted.current); if (d?.limitSaid > 0) limitSeen.current.said = d.limitSaid; }).catch(() => {});
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -1852,8 +1863,20 @@ function App() {
   // v58: squares of about 2 km are kept (not only the one I'm in), the square ahead on the route is fetched
   // early, and on a road with a different limit for each direction the one for my direction is used
   const limitCache = useRef(new Map()); // cell -> ways
+  // v66: the roads with a known limit around a point (the 9 squares around it that are already fetched)
+  const limitWaysNear = (p) => {
+    const [ci, cj] = limitCell(p).split(',').map(Number);
+    const out = [];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const w of limitCache.current.get(`${ci + a},${cj + b}`) || []) out.push(w);
+    return out;
+  };
   const limitTried = useRef(new Map()); // cell -> time of the last try
   const [limitTick, setLimitTick] = useState(0);
+  // v66: new speed limits fetched while the screen is off during a trip: give them to the phone too
+  useEffect(() => {
+    if (!KnNav || !nav || !limitTick || !pageQuiet() || Date.now() - planSent.current.at < 15000) return;
+    sendPlanRef.current(false);
+  }, [limitTick]); // eslint-disable-line
   const limitBusy = useRef(0);
   useEffect(() => {
     if (!pos || !(nav || speed >= 5)) return;
@@ -1898,9 +1921,11 @@ function App() {
     if (overCount.current >= 3 && Date.now() - lastSpeedWarn.current > 45000) {
       lastSpeedWarn.current = Date.now();
       navigator.vibrate?.([200, 100, 200]);
-      if (voiceOn && speedCfg?.warn !== false && !(nav && pageQuiet())) say(['speeding'], { chime: 'default' });
+      // v66: while locked an app that says the limits itself (1.10+) does it; an older app leaves it to the page
+      if (voiceOn && speedCfg?.warn !== false && !(nav && pageQuiet() && knLimits.current)) say(['speeding'], { chime: 'default' });
     }
-  }, [speed, roadLimit]); // eslint-disable-line
+    // v66: counted on every GPS fix (it was only when the speed number changed, so at a steady speed the warning never came)
+  }, [pos, roadLimit]); // eslint-disable-line
   // v58: a new speed limit is said once in Sorani ("سنووری خێرایی ٦٠") when it has been seen twice in a row
   const limitSeen = useRef({ v: null, n: 0, said: null, at: 0 });
   useEffect(() => {
@@ -1912,7 +1937,7 @@ function App() {
     if (L.n !== 2 || L.said === roadLimit || Date.now() - L.at < 15000) return;
     L.said = roadLimit; L.at = Date.now();
     setLimitPulse(Date.now());
-    if (!voiceOn || speedCfg?.announce === false || (nav && pageQuiet())) return;
+    if (!voiceOn || speedCfg?.announce === false || (nav && pageQuiet() && knLimits.current)) return;
     const k = `limit_${roadLimit}`;
     if (LIMIT_CLIPS.includes(roadLimit) && hasClip(k)) say([k]);
     else chime('default'); // not recorded yet: a short bell, and the sign on the screen flashes
@@ -2812,7 +2837,7 @@ function App() {
 
       {sheet === 'voice' && <VoiceStudio onClose={() => setSheet('menu')} flash={flash} />}
 
-      <div className={`kw-attr ${attrVisible || sat ? '' : 'hide'}`} dir="ltr">© OpenStreetMap{sat ? ' · Imagery © Esri, Maxar' : ''}{online ? ' · Terrain: Mapzen, USGS' : ''}</div>
+      <div className={`kw-attr ${attrVisible || sat ? '' : 'hide'}`} dir="ltr">© OpenStreetMap{sat ? ' · Imagery © Esri, Maxar' : ''}</div>
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 

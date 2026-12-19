@@ -49,6 +49,8 @@ public class KnNav extends Plugin {
         String id; double at; String[] keys; String text; String chime;
         boolean hazard; double until; // hazard: spoken when it is between 0 and the lead distance ahead
         String[] covers = new String[0]; // prompts this one already says ("…then turn left"): dropped when it is said
+        int limit; // v66: a camera's speed limit (0 = none): "you are too fast" is added when the car is over it
+        boolean speed; // v66: a speed-limit prompt (not one of the page's own ids)
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -66,6 +68,15 @@ public class KnNav extends Plugin {
     private final Set<String> said = new HashSet<>();           // prompt ids said here since the page last asked
     private int offCount;
     private boolean offSaid, arrived;
+
+    // v66: speed limits of the roads ahead on the route (from the page), so the speed warnings also work locked
+    private double[] limFrom = new double[0], limTo = new double[0];
+    private int[] limVal = new int[0];
+    private double tol = 5;
+    private String speedingText = "";
+    private boolean warnOn = true, announceOn = true;
+    private int limNow, limSeen, limSeenN, limSaid, overCount;
+    private long lastWarnAt = Long.MIN_VALUE / 4, lastAnnounceAt = Long.MIN_VALUE / 4;
 
     // the phone's own GPS, only while the app is off screen and a trip is running
     private boolean visible = true;
@@ -97,6 +108,7 @@ public class KnNav extends Plugin {
             JSObject r = new JSObject();
             r.put("armed", armed);
             r.put("prompts", prompts.size());
+            r.put("limits", true); // v66: this app also says the speed limits itself while locked
             call.resolve(r);
         } catch (Exception e) {
             call.reject("bad plan");
@@ -120,6 +132,7 @@ public class KnNav extends Plugin {
             for (String id : said) a.put(id);
             said.clear();
             r.put("along", along);
+            r.put("limitSaid", limSaid);
             r.put("armed", armed);
             r.put("route", routeId);
         }
@@ -154,6 +167,8 @@ public class KnNav extends Plugin {
             }
             lat = la; lon = lo; cum = cu; total = cu[n - 1];
             hint = 0; along = 0; offCount = 0; offSaid = false; arrived = false;
+            limFrom = new double[0]; limTo = new double[0]; limVal = new int[0];
+            limNow = 0; limSeen = 0; limSeenN = 0; limSaid = 0; overCount = 0;
         } else if (newRoute || lat.length < 2) {
             throw new IllegalArgumentException("no route");
         }
@@ -197,6 +212,19 @@ public class KnNav extends Plugin {
         for (int i = 0; ps != null && i < ps.length(); i++) prompts.add(prompt(ps.getJSONObject(i), false));
         JSONArray hs = p.optJSONArray("hazards");
         for (int i = 0; hs != null && i < hs.length(); i++) prompts.add(prompt(hs.getJSONObject(i), true));
+        // v66: [[from, to, km/h], …] along the route, and the same settings as the page
+        JSONArray lm = p.optJSONArray("limits");
+        if (lm != null) {
+            int n = lm.length();
+            double[] f = new double[n], t = new double[n]; int[] v = new int[n];
+            for (int i = 0; i < n; i++) { JSONArray q = lm.getJSONArray(i); f[i] = q.getDouble(0); t[i] = q.getDouble(1); v[i] = q.getInt(2); }
+            limFrom = f; limTo = t; limVal = v;
+        }
+        tol = p.optDouble("tol", 5);
+        warnOn = p.optBoolean("warn", true);
+        announceOn = p.optBoolean("announce", true);
+        if (p.has("limitSaid")) limSaid = p.optInt("limitSaid", limSaid);
+        speedingText = p.optString("speedingText", "");
         if (newRoute) { said.clear(); queue.clear(); }
         armed = p.optBoolean("on", true) && lat.length >= 2;
     }
@@ -212,6 +240,7 @@ public class KnNav extends Plugin {
         x.chime = o.optString("chime", "");
         x.hazard = hazard;
         x.until = o.optDouble("until", hazard ? 0 : 60);
+        x.limit = o.optInt("limit", 0);
         JSONArray cv = o.optJSONArray("covers");
         x.covers = new String[cv == null ? 0 : cv.length()];
         for (int j = 0; j < x.covers.length; j++) x.covers[j] = cv.getString(j);
@@ -305,7 +334,41 @@ public class KnNav extends Plugin {
                 for (java.util.Iterator<Prompt> it = prompts.iterator(); it.hasNext(); ) if (c.equals(it.next().id)) it.remove();
             }
         }
+        if (!foot) speedPrompts(due, now());
         return due;
+    }
+
+    /** v66: the same speed rules as the page: a new limit is said once when seen twice in a row, and
+     *  "you are too fast" after three fixes over the limit (at most every 45 s), also at a camera with a limit. */
+    void speedPrompts(List<Prompt> due, long now) {
+        double kmh = speedMps * 3.6;
+        int lim = limitAt(along);
+        limNow = lim;
+        if (lim > 0) {
+            if (lim == limSeen) limSeenN++; else { limSeen = lim; limSeenN = 1; }
+            if (announceOn && limSeenN == 2 && limSaid != lim && now - lastAnnounceAt >= 15000) {
+                limSaid = lim; lastAnnounceAt = now;
+                Prompt p = new Prompt(); p.id = "limit:" + lim; p.speed = true; p.text = "";
+                p.keys = new String[] { "limit_" + lim }; p.chime = clips.containsKey("limit_" + lim) ? "" : "default";
+                due.add(p);
+            }
+        } else { limSeen = 0; limSeenN = 0; }
+        boolean cam = false;
+        for (Prompt p : due) if (p.hazard && p.limit > 0 && kmh > p.limit + 5) cam = true;
+        if (lim > 0 && kmh > lim + tol) overCount++; else overCount = 0;
+        if (warnOn && (cam || overCount >= 3) && now - lastWarnAt > 45000) {
+            lastWarnAt = now;
+            Prompt p = new Prompt(); p.id = "speeding"; p.speed = true; p.text = clips.containsKey("speeding") ? "" : speedingText;
+            p.keys = new String[] { "speeding" }; p.chime = cam ? "camera" : "default";
+            due.add(p);
+        }
+    }
+
+    long now() { return System.currentTimeMillis(); }
+
+    int limitAt(double a) {
+        for (int i = 0; i < limFrom.length; i++) if (a >= limFrom[i] && a < limTo[i]) return limVal[i];
+        return 0;
     }
 
     /** {distance from the route, distance along it} for a point, searching near the last place first. */
