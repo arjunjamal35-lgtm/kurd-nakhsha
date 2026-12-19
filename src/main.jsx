@@ -1316,12 +1316,14 @@ function App() {
     if (!A?.getInfo) { setApkMine({ version: '?', build: 0 }); return; } // very old app: no way to ask, so it is older than 1.3
     Promise.resolve(A.getInfo()).then((i) => setApkMine({ version: String(i?.version || '?'), build: +i?.build || 0 })).catch(() => setApkMine({ version: '?', build: 0 }));
   }, []);
-  const [apkSkip, setApkSkip] = useStored('kw-apk-skip', 0);
+  // v67: closing the update bar only hides it for a while; it comes back every 6 hours until the app is updated
+  const [apkSnooze, setApkSnooze] = useStored('kw-apk-snooze', 0); // when the bar was last closed
+  const APK_REMIND = 6 * 3600e3;
   // v56: a one-time "what's new" card about the offline map
   const [newsSeen, setNewsSeen] = useStored('kw-news-seen', '');
   // v57: apkBehind = the installed app is older than the newest one (whether or not the update bar was closed)
   const apkBehind = !!(NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest);
-  const apkOld = apkBehind && apkSkip !== apkNewest;
+  const apkOld = apkBehind && Date.now() - apkSnooze > APK_REMIND; // checked again every minute (clockTick)
   // v57: the news card asks for an app update when this app can't keep the map, or is older than the newest
   const newsOldApp = NATIVE && (!offlineSupported || apkBehind);
   // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
@@ -2889,7 +2891,7 @@ function App() {
         <div className="kw-apkup" role="alert">
           <span>📲 وەشانێکی نوێی ئەپەکە هەیە</span>
           <button className="kw-apkup-go" onClick={openApkDownload}>نوێکردنەوە</button>
-          <button className="kw-apkup-x" onClick={() => setApkSkip(apkNewest)} aria-label="داخستن"><X size={18} /></button>
+          <button className="kw-apkup-x" onClick={() => setApkSnooze(Date.now())} aria-label="داخستن"><X size={18} /></button>
         </div>
       )}
       {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
