@@ -440,6 +440,73 @@ export function createMap(container, center, handlers) {
       else friendMarker.setLngLat(ll(pos));
     },
     // v46: addresses of the map pieces (tiles) along a route, for "save the map for this route"
+    /**
+     * v70: the road around a point, about `half` metres each way, taken from the map's own road pieces
+     * (already on the phone, works without internet and at once). It follows the same road through
+     * junctions (the straightest way on), and gives null when the point is not on a road shown at this zoom.
+     */
+    roadAround(p, half = 500) {
+      if (!loaded || map.getZoom() < 12.5) return null; // zoomed far out the small streets are not in the pieces yet
+      let src = null;
+      try { for (const [id, s] of Object.entries(map.getStyle()?.sources || {})) if (s.type === 'vector') { src = id; break; } } catch { /* no style yet */ }
+      if (!src) return null;
+      let feats;
+      try { feats = map.querySourceFeatures(src, { sourceLayer: 'transportation' }); } catch { return null; }
+      const ROAD = /^(motorway|trunk|primary|secondary|tertiary|minor|service|busway)$/;
+      const kx = Math.cos((p[0] * Math.PI) / 180) * 111320, ky = 110540;
+      const lim = half + 300;
+      const pieces = []; // { c: class, x: [], y: [] } in metres around p
+      for (const f of feats || []) {
+        const cls = f.properties?.class;
+        if (!ROAD.test(cls || '') || f.properties?.brunnel === 'tunnel') continue;
+        const g = f.geometry;
+        const lines = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
+        for (const l of lines) {
+          const x = [], y = [];
+          let near = false;
+          for (const [lng, lat] of l) { const a = (lng - p[1]) * kx, b = (lat - p[0]) * ky; x.push(a); y.push(b); if (Math.abs(a) < lim && Math.abs(b) < lim) near = true; }
+          if (near && x.length > 1) pieces.push({ c: cls, x, y });
+        }
+      }
+      if (!pieces.length) return null;
+      // closest point on any piece to (px, py); score adds a penalty for another class and for turning away from (hx, hy)
+      const best = (px, py, maxD, cls, hx, hy) => {
+        let out = null;
+        for (const q of pieces) {
+          for (let i = 0; i < q.x.length - 1; i++) {
+            const ax = q.x[i], ay = q.y[i], dx = q.x[i + 1] - ax, dy = q.y[i + 1] - ay, len = Math.hypot(dx, dy);
+            if (len < 0.5) continue;
+            const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (len * len)));
+            const cx = ax + dx * t, cy = ay + dy * t, d = Math.hypot(px - cx, py - cy);
+            if (d > maxD) continue;
+            let ux = dx / len, uy = dy / len, turn = 0;
+            if (hx != null) { const dot = ux * hx + uy * hy; if (dot < 0) { ux = -ux; uy = -uy; } turn = (Math.acos(Math.min(1, Math.abs(dot))) * 180) / Math.PI; if (turn > 55) continue; }
+            const score = d + (cls && q.c !== cls ? 8 : 0) + turn / 5;
+            if (!out || score < out.score) out = { score, x: cx, y: cy, ux, uy, c: q.c };
+          }
+        }
+        return out;
+      };
+      const start = best(0, 0, 40);
+      if (!start) return null;
+      const STEP = 15;
+      const walk = (hx, hy) => {
+        const pts = [];
+        let x = start.x, y = start.y;
+        for (let done = 0; done < half; done += STEP) {
+          const nx = best(x + hx * STEP, y + hy * STEP, 12, start.c, hx, hy);
+          if (!nx) break;
+          // hardly moved (end of the road, or a loop back): stop
+          if (Math.hypot(nx.x - x, nx.y - y) < STEP * 0.4) break;
+          x = nx.x; y = nx.y; hx = nx.ux; hy = nx.uy;
+          pts.push([y, x]);
+        }
+        return pts;
+      };
+      const fwd = walk(start.ux, start.uy), back = walk(-start.ux, -start.uy);
+      const line = [...back.reverse(), [start.y, start.x], ...fwd].map(([b, a]) => [p[0] + b / ky, p[1] + a / kx]);
+      return line.length > 2 ? line : null;
+    },
     routeTileUrls(coords, zMin = 6, zMax = 14) {
       let tpl = null;
       for (const id of Object.keys(map.getStyle()?.sources || {})) {

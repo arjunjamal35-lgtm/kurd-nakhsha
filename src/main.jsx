@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '69'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '70'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 13; // v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1089,25 +1089,48 @@ function App() {
     return liveReports.filter(near).slice(0, 800);
   }, [liveReports, gridKey, viewKey, focusId]); // eslint-disable-line
 
-  // traffic: 200 m of the road painted red (100 m each side of the report, following the road)
+  // traffic: 1 km of the road painted red (500 m each side of the report, following the road)
   const trafficLines = useRef(new Map()); // report id -> coords
+  const trafficTried = useRef(new Map()); // report id -> { at: last try that found no road, n: tries, net: last ask to the OSM server }
   const [trafficTick, setTrafficTick] = useState(0);
   useEffect(() => {
     const items = visibleReports.filter((r) => r.type === 'traffic');
     const keep = new Set(items.map((r) => r.id));
     for (const id of trafficLines.current.keys()) if (!keep.has(id)) trafficLines.current.delete(id);
+    const now = Date.now();
     items.forEach((r) => {
       if (trafficLines.current.has(r.id)) return;
+      const tr = trafficTried.current.get(r.id) || { at: 0, n: 0, net: 0 };
+      if (now - tr.at < 2500) return; // tried a moment ago: wait for the map to load its pieces
       trafficLines.current.set(r.id, []); // working on it
       const route = nav?.route;
       if (route) { // on my route: use the route itself
         const sn = snapToLine(r.pos, route.coords, route.cum);
-        if (sn.dist < 25) { trafficLines.current.set(r.id, sliceLine(route.coords, route.cum, sn.along - 500, sn.along + 500)); setTrafficTick((t) => t + 1); return; }
+        if (sn.dist < 25) { trafficLines.current.set(r.id, sliceLine(route.coords, route.cum, sn.along - 500, sn.along + 500)); return; }
       }
-      roadAround(r.pos, 500).then((c) => { if (trafficLines.current.has(r.id)) { trafficLines.current.set(r.id, c); setTrafficTick((t) => t + 1); } }).catch(() => trafficLines.current.delete(r.id));
+      // v70: the road from the map itself first (instant, no internet). The old way asked an OpenStreetMap server,
+      // which is often slow or busy, and then the road never turned red.
+      const own = M.current?.roadAround?.(r.pos, 500);
+      if (own && own.length > 2) { trafficLines.current.set(r.id, own); trafficTried.current.delete(r.id); return; }
+      // not on the map yet (still loading): look again in a few seconds; the OSM server only after 5 tries, then once a minute
+      const next = { at: now, n: tr.n + 1, net: tr.net };
+      trafficTried.current.set(r.id, next);
+      if (next.n < 5 || now - tr.net < 60000) { trafficLines.current.delete(r.id); return; }
+      next.net = now;
+      roadAround(r.pos, 500).then((c) => {
+        if (!trafficLines.current.has(r.id)) return;
+        if (c && c.length > 1) { trafficLines.current.set(r.id, c); setTrafficTick((t) => t + 1); } else trafficLines.current.delete(r.id);
+      }).catch(() => trafficLines.current.delete(r.id));
     });
     M.current?.setTraffic([...trafficLines.current.values()]);
   }, [visibleReports, trafficTick]); // eslint-disable-line
+  // v70: a jam whose road was not found yet (map still loading, no internet): look again every 3 s
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (visibleReports.some((r) => r.type === 'traffic' && !trafficLines.current.has(r.id) && trafficTried.current.has(r.id))) setTrafficTick((x) => x + 1);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [visibleReports]);
 
   // reports
   useEffect(() => {
