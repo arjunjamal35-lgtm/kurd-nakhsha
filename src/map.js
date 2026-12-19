@@ -212,6 +212,13 @@ export function createMap(container, center, handlers) {
         } catch { /* keep the original label */ }
       }
     }
+    // v69: place names (shops, restaurants, mosques …) one zoom step earlier than the style shows them. The map
+    // pieces already carry them from zoom 14; the style only showed the small ones from 17, the middle ones from 16
+    // and the main ones from 15, so most names only came when zoomed in very close.
+    const POI_MIN = { poi_r1: 14, poi_r7: 15, poi_r20: 16 };
+    for (const [id, z] of Object.entries(POI_MIN)) {
+      try { if (map.getLayer(id)) map.setLayerZoomRange(id, z, 24); } catch { /* the style has no such layer */ }
+    }
     recolor(map, theme);
     relief();
     loaded = true;
