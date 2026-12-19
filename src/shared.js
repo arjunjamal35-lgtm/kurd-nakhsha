@@ -97,7 +97,9 @@ export function watchReports(onData, onError) {
   return () => { clearInterval(again); stopTemp(); stopPerm(); window.removeEventListener('online', back); outboxChanged = () => {}; };
 }
 export function forgetCloudItem(fid) {
-  try { const c = JSON.parse(localStorage.getItem(PERM_KEY)); if (c?.items) { c.items = c.items.filter((r) => r.fid !== fid); localStorage.setItem(PERM_KEY, JSON.stringify(c)); } } catch { /* ignore */ }
+  for (const k of [PERM_KEY, TEMP_KEY]) {
+    try { const c = JSON.parse(localStorage.getItem(k)); if (c?.items) { c.items = c.items.filter((r) => r.fid !== fid); localStorage.setItem(k, JSON.stringify(c)); } } catch { /* ignore */ }
+  }
 }
 
 function reportDoc(fs, { type, sub, limit, lat, lng, end }) {
@@ -105,6 +107,42 @@ function reportDoc(fs, { type, sub, limit, lat, lng, end }) {
   if (limit) doc.limit = limit;
   return doc;
 }
+
+// v68: the person who added a report can remove it for everyone. A random secret stays on this phone; the
+// report only carries its SHA-256 ("own"), and firestore.rules lets whoever knows the secret end the report.
+const MINE = 'kw-mine';
+const mineMap = () => { try { const m = JSON.parse(localStorage.getItem(MINE)); return m && typeof m === 'object' ? m : {}; } catch { return {}; } };
+const saveMine = (m) => { try { const k = Object.keys(m); if (k.length > 300) k.slice(0, k.length - 300).forEach((x) => delete m[x]); localStorage.setItem(MINE, JSON.stringify(m)); } catch { /* storage full */ } };
+export const isMine = (fid) => !!fid && !!mineMap()[fid];
+const newSecret = () => { const b = new Uint8Array(16); crypto.getRandomValues(b); return [...b].map((x) => x.toString(16).padStart(2, '0')).join(''); };
+async function sha256(text) { return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))); }
+// writes the report with its owner hash; if the published rules are still the old ones (no "own"), without it
+async function writeReport(fs, db, x) {
+  const ref = fs.doc(fs.collection(db, 'reports'));
+  const doc = reportDoc(fs, x);
+  let secret = null;
+  try { if (crypto?.subtle) { secret = newSecret(); doc.own = fs.Bytes.fromUint8Array(await sha256(secret)); } } catch { secret = null; delete doc.own; }
+  if (secret) { const m = mineMap(); m[ref.id] = secret; saveMine(m); } // before the write, so the card shows "delete" at once
+  try { await fs.setDoc(ref, doc); }
+  catch (e) {
+    if (secret) { const m = mineMap(); delete m[ref.id]; saveMine(m); }
+    if (!secret || !/permission/i.test(String(e?.code || e))) throw e;
+    delete doc.own; // rules not published yet: the report is still shared, only without the owner's delete
+    await fs.setDoc(ref, doc);
+  }
+  return ref.id;
+}
+export async function removeMine(fid) {
+  const { db, fs } = api;
+  const secret = mineMap()[fid];
+  if (!secret) { const e = new Error('not mine'); e.code = 'not-mine'; throw e; }
+  const end = Date.now() - 120000; // a little in the past, so a phone clock that runs fast still counts as "now"
+  await fs.updateDoc(fs.doc(db, 'reports', fid), { secret, expiresAt: end, ttlAt: fs.Timestamp.fromMillis(end) });
+  const m = mineMap(); delete m[fid]; saveMine(m);
+  forgetCloudItem(fid);
+}
+// a report still waiting on the phone (no internet yet): just take it off the list
+export function removeQueued(t) { writeList(OUTBOX, outboxItems().filter((y) => y.t !== t)); outboxChanged(); }
 export async function addReport({ type, sub, limit, pos, ttlMs }) {
   const { db, fs } = api;
   const x = { type, sub: sub || '', limit: limit || 0, lat: +pos[0].toFixed(6), lng: +pos[1].toFixed(6), end: Math.round(Date.now() + ttlMs), t: Date.now() };
@@ -114,8 +152,8 @@ export async function addReport({ type, sub, limit, pos, ttlMs }) {
     outboxChanged();
     return { queued: true };
   }
-  await fs.addDoc(fs.collection(db, 'reports'), reportDoc(fs, x));
-  return { queued: false };
+  const fid = await writeReport(fs, db, x);
+  return { queued: false, fid };
 }
 let flushing = false;
 async function flushOutbox() {
@@ -126,7 +164,7 @@ async function flushOutbox() {
   const { db, fs } = api;
   try {
     for (const x of list) {
-      await fs.addDoc(fs.collection(db, 'reports'), reportDoc(fs, x));
+      await writeReport(fs, db, x);
       writeList(OUTBOX, outboxItems().filter((y) => y.t !== x.t)); // sent: take it off the list at once
       outboxChanged();
     }

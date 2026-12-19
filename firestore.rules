@@ -1,5 +1,5 @@
 rules_version = '2';
-// Kurd Nakhsha v67 — paste this whole file in Firebase console → Firestore Database → Rules, then Publish.
+// Kurd Nakhsha v68 — paste this whole file in Firebase console → Firestore Database → Rules, then Publish.
 // The admin's Google email is already filled in below (small letters).
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -45,7 +45,8 @@ service cloud.firestore {
     }
     match /reports/{id} {
       allow read: if true;
-      allow create: if request.resource.data.keys().hasOnly(['type', 'sub', 'limit', 'lat', 'lng', 'createdAt', 'expiresAt', 'ttlAt', 'up', 'down'])
+      allow create: if request.resource.data.keys().hasOnly(['type', 'sub', 'limit', 'lat', 'lng', 'createdAt', 'expiresAt', 'ttlAt', 'up', 'down', 'own'])
+        && (!('own' in request.resource.data) || (request.resource.data.own is bytes && request.resource.data.own.size() == 32))
         && subsFor(request.resource.data.type) != null
         && (request.resource.data.sub == '' || request.resource.data.sub in subsFor(request.resource.data.type))
         && request.resource.data.lat is number && request.resource.data.lat > 29 && request.resource.data.lat < 37.5
@@ -59,12 +60,21 @@ service cloud.firestore {
         && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp)
         && request.resource.data.up == 0 && request.resource.data.down == 0;
       // a vote adds one to "up" or "down" (not both), and may only push the end time later — nobody can make a report vanish
-      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['up', 'down', 'expiresAt', 'ttlAt'])
+      allow update: if !('secret' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['up', 'down', 'expiresAt', 'ttlAt'])
         && (request.resource.data.up + request.resource.data.down) == (resource.data.up + resource.data.down + 1)
         && request.resource.data.up >= resource.data.up && request.resource.data.down >= resource.data.down
         && request.resource.data.expiresAt is int
         && request.resource.data.expiresAt >= resource.data.expiresAt
         && (request.resource.data.expiresAt == resource.data.expiresAt || request.resource.data.expiresAt <= maxEnd(resource.data.type))
+        && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp);
+      // v68: the phone that added a report can remove it for everyone: it shows the secret whose SHA-256 is "own"
+      // and sets the end to now (the report then disappears for all, and Firebase deletes it later by itself)
+      allow update: if ('own' in resource.data) && !('secret' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['secret', 'expiresAt', 'ttlAt'])
+        && request.resource.data.secret is string && request.resource.data.secret.size() <= 64
+        && hashing.sha256(request.resource.data.secret) == resource.data.own
+        && request.resource.data.expiresAt is int && request.resource.data.expiresAt <= request.time.toMillis()
         && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp);
       allow delete: if isAdmin();
     }

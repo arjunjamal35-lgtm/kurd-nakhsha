@@ -20,7 +20,7 @@ const loadOfflineMap = () => import('./OfflineMap.jsx');
 const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: OfflineMapMissing })));
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
-import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats } from './shared.js';
+import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 
@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '67'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '68'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 13; // v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1124,7 +1124,7 @@ function App() {
           : r.type === 'camera'
           ? `<div class="kw-cam2"><div class="kw-cam2-pin"></div>${CAM_SVG}${r.limit ? `<span class="kw-cam2-lim">${esc(r.limit)}</span>` : ''}</div>`
           : `<div class="kw-report ${r.type === 'bump' ? 'kw-bump' : ''} ${r.type === 'checkpoint' ? 'kw-fill' : ''}" style="--c:${t?.color || '#f59e0b'}">${r.type === 'crash' ? crashSvg('#ef4444', '#fff', 32) : t?.glyph || '⚠️'}</div>`,
-        popup: `<div class="kw-pop"><b>${t?.label || ''}${r.limit ? ` · ${esc(r.limit)} km/h` : ''}</b>${r.sub ? `<span>${esc(r.sub)}</span>` : ''}<small>${r.source === 'cloud' ? `${mins < 1 ? 'ئێستا' : mins < 120 ? `${mins} خولەک لەمەوبەر` : 'هاوبەش'} · 👍 ${esc(r.up)} · 👎 ${esc(r.down)}` : r.source === 'outbox' ? 'لەسەر مۆبایلەکەتە، کاتێک ئینتەرنێت گەڕایەوە دەنێردرێت' : r.source === 'osm' ? 'لە OpenStreetMap' : r.shipped ? 'هەمیشەیی' : PERMANENT.includes(r.type) ? 'دانراوە لەلایەن تۆوە' : mins < 1 ? 'ئێستا' : `${mins} خولەک لەمەوبەر`}${r.up ? ` · 👍 ${esc(r.up)}` : ''}</small>${waitHtml}<div class="kw-pop-actions">${isAdmin ? `${r.type === 'camera' ? `<button class="kw-pop-edit" data-act="limit" data-id="${esc(r.id)}" data-type="camera">✏️ گۆڕینی سنووری خێرایی</button>` : ''}<button class="kw-pop-del" data-act="del" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}<button data-act="up" data-id="${esc(r.id)}" data-type="${esc(r.type)}">هێشتا هەیە</button><button data-act="gone" data-id="${esc(r.id)}" data-type="${esc(r.type)}">${PERMANENT.includes(r.type) ? 'لای من بیشارەوە' : 'نەماوە'}</button></div></div>`,
+        popup: `<div class="kw-pop"><b>${t?.label || ''}${r.limit ? ` · ${esc(r.limit)} km/h` : ''}</b>${r.sub ? `<span>${esc(r.sub)}</span>` : ''}<small>${r.source === 'cloud' ? `${mins < 1 ? 'ئێستا' : mins < 120 ? `${mins} خولەک لەمەوبەر` : 'هاوبەش'} · 👍 ${esc(r.up)} · 👎 ${esc(r.down)}` : r.source === 'outbox' ? 'لەسەر مۆبایلەکەتە، کاتێک ئینتەرنێت گەڕایەوە دەنێردرێت' : r.source === 'osm' ? 'لە OpenStreetMap' : r.shipped ? 'هەمیشەیی' : PERMANENT.includes(r.type) ? 'دانراوە لەلایەن تۆوە' : mins < 1 ? 'ئێستا' : `${mins} خولەک لەمەوبەر`}${r.up ? ` · 👍 ${esc(r.up)}` : ''}</small>${waitHtml}<div class="kw-pop-actions">${!isAdmin && ((r.source === 'cloud' && isMine(r.fid)) || r.source === 'outbox') ? `<button class="kw-pop-del" data-act="mine" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}${isAdmin ? `${r.type === 'camera' ? `<button class="kw-pop-edit" data-act="limit" data-id="${esc(r.id)}" data-type="camera">✏️ گۆڕینی سنووری خێرایی</button>` : ''}<button class="kw-pop-del" data-act="del" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}<button data-act="up" data-id="${esc(r.id)}" data-type="${esc(r.type)}">هێشتا هەیە</button><button data-act="gone" data-id="${esc(r.id)}" data-type="${esc(r.type)}">${PERMANENT.includes(r.type) ? 'لای من بیشارەوە' : 'نەماوە'}</button></div></div>`,
       };
     });
   }, [visibleReports, isAdmin, waitAt]);
@@ -1149,6 +1149,18 @@ function App() {
         const job = r.source === 'cloud' ? deleteReport(r.fid) : removeHazard(r);
         job.then(() => flash('بۆ هەمووان سڕایەوە ✓')).catch(() => flash('نەسڕایەوە — مۆڵەت نییە یان ئینتەرنێت نییە', 'err'));
         if (r.source !== 'cloud') setReports((rs) => rs.filter((x) => !same(x)));
+        M.current?.closePopups();
+        return;
+      }
+      if (b.dataset.act === 'mine') { // v68: the person who added it removes it for everyone
+        const r = adminRef.current.list.find(same); if (!r) return;
+        if (!window.confirm('ئەمە بۆ هەموو بەکارهێنەران دەسڕێتەوە. دڵنیایت؟')) return;
+        if (r.source === 'outbox') { removeQueued(r.t); flash('لابرا ✓'); }
+        else {
+          setHidden((h) => [...h, id]); // gone from this phone at once
+          removeMine(r.fid).then(() => flash('بۆ هەمووان سڕایەوە ✓'))
+            .catch((e) => { setHidden((h) => h.filter((x) => x !== id)); flash(/permission/i.test(String(e?.code || e)) ? 'نەسڕایەوە — Rulesـی Firebase هێشتا نوێ نەکراوەتەوە' : 'نەسڕایەوە — ئینتەرنێت بپشکنە', 'err'); });
+        }
         M.current?.closePopups();
         return;
       }
@@ -1321,6 +1333,8 @@ function App() {
   const APK_REMIND = 6 * 3600e3;
   // v56: a one-time "what's new" card about the offline map
   const [newsSeen, setNewsSeen] = useStored('kw-news-seen', '');
+  // v68: a one-time note to everyone: add only what you have seen yourself (wrong items are removed by the admin)
+  const [addNoteSeen, setAddNoteSeen] = useStored('kw-note-add', false);
   // v57: apkBehind = the installed app is older than the newest one (whether or not the update bar was closed)
   const apkBehind = !!(NATIVE && apkMine && apkNewest > 0 && apkMine.build < apkNewest);
   const apkOld = apkBehind && Date.now() - apkSnooze > APK_REMIND; // checked again every minute (clockTick)
@@ -2705,7 +2719,7 @@ function App() {
               <button className="kw-link" onClick={() => setReportType(null)}>گەڕانەوە</button>
             </>
           )}
-          <p className="kw-note">{reportType && PERMANENT.includes(reportType) ? 'ئەمە هەمیشەیی دەمێنێتەوە و پێش گەیشتن پێی (٣٠٠ تا ٧٠٠ مەتر، بەپێی خێرایی) ئاگادارت دەکاتەوە.' : 'ڕاپۆرتە کاتییەکان دوای چەند کاتژمێرێک لادەبرێن.'}</p>
+          <p className="kw-note">{reportType && PERMANENT.includes(reportType) ? 'ئەمە هەمیشەیی دەمێنێتەوە و هەموو بەکارهێنەران دەیبینن. تەنها ئەگەر بە چاوی خۆت بینیوتە دایبنێ. ئەگەر بە هەڵە بوو، دەستی لێ بدە و بیسڕەوە.' : 'ڕاپۆرتە کاتییەکان دوای چەند کاتژمێرێک لادەبرێن.'}</p>
         </div>
       )}
 
@@ -2845,7 +2859,25 @@ function App() {
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
-      {newsSeen !== 'offline-1' && newsSeen !== 'v58' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
+      {!addNoteSeen && !nav && sheet === 'home' && (
+        <div className="kw-news-bg">
+          <div className="kw-news" role="dialog">
+            <div className="kw-news-badge">📢 تکایە بیخوێنەرەوە</div>
+            <h3>تەنها ئەوەی بە چاوی خۆت بینیوتە دایبنێ</h3>
+            <p>هەرچییەک لە Kurd Nakhsha دایبنێیت، هەموو بەکارهێنەران دەیبینن و ئەپەکە لەسەر ڕێگا ئاگاداریان دەکاتەوە.</p>
+            <ul>
+              <li>📷 کامێرا، تاسە و خاڵی پشکنین تەنها ئەوکاتە دابنێ کە دڵنیایت لەوێیە.</li>
+              <li>🚫 بە هەڵە، بۆ تاقیکردنەوە یان لە خۆتەوە هیچ شتێک دامەنێ.</li>
+              <li>⚠️ شتی هەڵە زیان بە هەمووان دەگەیەنێت و ئەپەکە ناشرین دەکات.</li>
+              <li>🗑 ئەگەر بە هەڵە شتێکت دانا، دەستی لێ بدە و «سڕینەوە بۆ هەمووان» هەڵبژێرە. بەڕێوەبەریش هەموو دانراوەکان دەپشکنێت و ئەوانەی هەڵەن دەیانسڕێتەوە.</li>
+            </ul>
+            <div className="kw-news-btns">
+              <button className="kw-news-go" onClick={() => setAddNoteSeen(true)}>تێگەیشتم</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {addNoteSeen && newsSeen !== 'offline-1' && newsSeen !== 'v58' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('offline-1')}>
           <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
@@ -2869,7 +2901,7 @@ function App() {
           </div>
         </div>
       )}
-      {newsSeen === 'offline-1' && !nav && sheet === 'home' && (
+      {addNoteSeen && newsSeen === 'offline-1' && !nav && sheet === 'home' && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('v58')}>
           <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
