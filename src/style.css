@@ -693,7 +693,9 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-home-top { position: sticky; top: -8px; z-index: 3; margin: -8px -16px 4px; padding: 8px 16px 0; background: inherit; border-radius: 24px 24px 0 0; }
 .kw-home-top .kw-grab-btn { margin: -6px 0 2px; }
 .kw-home-toggle { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--text); background: var(--bg2); flex: none; }
-.kw-home-down { position: absolute; left: 12px; top: 4px; width: 36px; height: 36px; }
+.kw-home-down { width: 44px; height: 44px; } /* v71: beside the search bar, no longer on top of it */
+.kw-home-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.kw-home-row .kw-searchbar { flex: 1; min-width: 0; margin-bottom: 0; }
 .kw-home-hidden { padding-top: 4px; padding-bottom: calc(10px + var(--safe-b)); overflow: hidden; animation: up .2s ease; }
 .kw-home-hidden .kw-grab-btn { margin: -6px -16px 0; padding: 4px 0 6px; }
 .kw-home-bar { display: flex; align-items: center; gap: 10px; }

@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '70'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '71'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 13; // v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -2456,11 +2456,14 @@ function App() {
               onUp={() => setHomeMode(homeMode === 'mini' ? 'normal' : 'open')}
               onDown={() => setHomeMode(homeMode === 'open' ? 'normal' : homeMode === 'normal' ? 'mini' : 'hidden')}
             />
-            <button className="kw-home-toggle kw-home-down" onClick={() => setHomeMode('hidden')} aria-label="داخستنی داشبۆرد"><ChevronDown size={22} /></button>
           </div>
-          <div className="kw-searchbar">
-            <button className="kw-searchbar-btn" onClick={() => setSheet('search')}><Search size={22} /><span>بۆ کوێ دەچیت؟</span></button>
-            {sttOn && <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>}
+          {/* v71: the arrow sits beside the search bar (as when the panel is down), not on top of it */}
+          <div className="kw-home-row">
+            <div className="kw-searchbar">
+              <button className="kw-searchbar-btn" onClick={() => setSheet('search')}><Search size={22} /><span>بۆ کوێ دەچیت؟</span></button>
+              {sttOn && <button className="kw-mic" onClick={voiceSearch} aria-label="گەڕانی دەنگی"><Mic size={22} /></button>}
+            </div>
+            <button className="kw-home-toggle kw-home-down" onClick={() => setHomeMode('hidden')} aria-label="داخستنی داشبۆرد"><ChevronDown size={22} /></button>
           </div>
           {/* v60: favourites always shown, with their own title, also when the panel is small */}
           <div className="kw-favs-head">
