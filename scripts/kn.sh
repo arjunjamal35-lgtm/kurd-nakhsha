@@ -1,10 +1,11 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# kn: puts the newest Kurd-Nakhsha-vNN.zip from Downloads on GitHub and on Vercel.
+# kn: puts the newest Kurd-Nakhsha-vNN.zip from Downloads on GitHub. Vercel builds the site by itself from GitHub.
+# v72: no Vercel token and no Vercel CLI any more: Vercel is connected to the GitHub repository and builds every push.
 # kn voices (v64): puts the voice files from Downloads (limit_50.mp3, left.mp3 ...) in the app for everyone.
 # kn apk (v65): waits for the newest Android build on GitHub, puts the APK on the site and in Downloads.
 # When a zip changes the Android app, plain kn does the kn apk part by itself.
 # Install once (Termux):
-#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v71.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
+#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v72.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
 # Then each time: kn          (new version)
 #                 kn voices   (new voices)
 set -u
@@ -25,9 +26,9 @@ die()  {
 }
 
 usage() {
-  printf 'kn          وەشانی نوێ لە زیپی Downloads دادەنێت (GitHub و Vercel)\n'
+  printf 'kn          وەشانی نوێ لە زیپی Downloads دەنێرێت بۆ GitHub، Vercel خۆی سایتەکە دادەنێت\n'
   printf 'kn voices   فایلی دەنگەکان لە Downloads دەخاتە ناو ئەپەکە بۆ هەمووان\n'
-  printf 'kn apk      چاوەڕێی دوایین APKی GitHub دەکات، دەیخاتە سەر سایت و Downloads\n'
+  printf 'kn apk      چاوەڕێی دوایین APKی GitHub دەکات و دەیخاتە Downloads\n'
   exit 0
 }
 MODE="${1:-zip}"
@@ -58,17 +59,27 @@ push_github() {
   # v63: GitHub may have a newer commit (e.g. the auto-fix of a zip uploaded on the website): take it in, keep this phone's files, push again
   if ! git push; then
     step "GitHub گۆڕانکاریی تازەتری هەیە، تێکەڵیان دەکەم و دووبارە دەینێرم"
-    git pull --rebase --autostash -X theirs || { git rebase --abort >/dev/null 2>&1; die "نەتوانرا گۆڕانکارییەکانی GitHub تێکەڵ بکرێن. هیچ شتێک لە Vercel بڵاو نەکرایەوە. وێنەی ئەم شاشەیە بنێرە."; }
-    git push || die "git push سەرنەکەوت. هیچ شتێک لە Vercel بڵاو نەکرایەوە. ئینتەرنێت یان چوونەژوورەوەی GitHub بپشکنە."
+    git pull --rebase --autostash -X theirs || { git rebase --abort >/dev/null 2>&1; die "نەتوانرا گۆڕانکارییەکانی GitHub تێکەڵ بکرێن. هیچ شتێک نەنێردرا و سایتەکە نەگۆڕا. وێنەی ئەم شاشەیە بنێرە."; }
+    git push || die "git push سەرنەکەوت. هیچ شتێک نەنێردرا و سایتەکە نەگۆڕا. ئینتەرنێت یان چوونەژوورەوەی GitHub بپشکنە."
   fi
-  ok "لەسەر GitHub"
+  ok "لەسەر GitHub (لقی $(git rev-parse --abbrev-ref HEAD 2>/dev/null))"
 }
 
-deploy_vercel() {
-  step "بڵاوکردنەوە لە Vercel (vercel --prod)"
-  if command -v vercel >/dev/null; then vercel --prod --yes || die "vercel --prod سەرنەکەوت. دەقی هەڵەکەی سەرەوە بخوێنەوە."
-  elif command -v npx >/dev/null; then npx --yes vercel --prod --yes || die "vercel --prod سەرنەکەوت. دەقی هەڵەکەی سەرەوە بخوێنەوە."
-  else die "vercel نییە: npm i -g vercel"; fi
+# v72: Vercel builds the site by itself after every push to GitHub (no token, no Vercel CLI on the phone).
+# Here we only wait and look: does the site show the new version yet? $1 = what to wait for (a version number).
+wait_site() {
+  WANTV="$1"
+  BR="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"
+  step "Vercel خۆی سایتەکە دروست دەکات، چاوەڕێ دەکەم (نزیکەی ١ بۆ ٣ خولەک)"
+  for _i in $(seq 1 24); do
+    LIVE="$(curl -fsS "$SITE/version.json?t=$(date +%s)" 2>/dev/null | sed -n 's/.*"v" *: *"\([^"]*\)".*/\1/p')"
+    if [ -n "$LIVE" ] && [ "$LIVE" = "$WANTV" ]; then ok "سایتەکە ئێستا وەشانی $LIVE ـە 🎉"; return 0; fi
+    sleep 10
+  done
+  if [ -n "$LIVE" ]; then printf '\033[33m! پاش ٤ خولەک سایتەکە هێشتا %s نیشان دەدات.\033[0m\n' "$LIVE"
+  else printf '\033[33m! نەمتوانی وەشانی سایتەکە بخوێنمەوە.\033[0m\n'; fi
+  printf '\033[33m  لە vercel.com بڕۆ سەر پرۆژەکە ← Deployments: ئەگەر هێشتا Building ـە، تۆزێکی تر چاوەڕێ بکە. ئەگەر Error ـە، وێنەکەی بنێرە.\n  ئەگەر هیچ deploymentی نوێ نییە: Settings ← Git، دڵنیابە Production Branch هەمان لقی ئێرەیە: %s\033[0m\n' "$BR"
+  return 1
 }
 
 # ---------- the Android app (v65) ----------
@@ -112,8 +123,9 @@ build_apk() {
 
 if [ "$MODE" = apk ]; then
   check_repo
-  if build_apk; then deploy_vercel; printf '\n✅ تەواو. APKی نوێ لە Downloads ـە (Kurd-Nakhsha-new.apk) و لەسەر سایتەکەشە.\n'; exit 0
-  else printf '\n\033[31m✗ APKی نوێ دانەنرا. سایتەکە دەستی لێنەدرا.\033[0m\n'; exit 1; fi
+  # v72: the site's download button takes the APK from GitHub (the newest release), so the site itself is not touched
+  if build_apk; then printf '\n✅ تەواو. APKی نوێ لە Downloads ـە (Kurd-Nakhsha-new.apk). دوگمەی دابەزاندنی سایتەکەش ئەم APKە دەدات (لە GitHubەوە).\n'; exit 0
+  else printf '\n\033[31m✗ APKی نوێ نەهات.\033[0m\n'; exit 1; fi
 fi
 
 # ---------- kn voices (v64) ----------
@@ -199,17 +211,22 @@ limit_$n"; done
   AHEAD="$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 1)"
   if [ "${AHEAD:-0}" = "0" ]; then printf '\n✅ هیچ شتێکی نوێ نییە بۆ ناردن. دەنگەکان پێشتر لەسەر ئەپەکەن.\n'; exit 0; fi
   push_github
-  deploy_vercel
 
-  step "پشکنینی دەنگەکان لەسەر سایتەکە"
-  LIST="$(curl -fsS "$SITE/voice/list.json?t=$(date +%s)" 2>/dev/null)"
+  # v72: Vercel builds the site by itself after the push: wait until the new voices are on it (up to 4 minutes)
+  step "Vercel خۆی سایتەکە دروست دەکات، چاوەڕێی دەنگەکان دەکەم (نزیکەی ١ بۆ ٣ خولەک)"
+  LOST="$TODO"; LIST=""
+  for _i in $(seq 1 24); do
+    LIST="$(curl -fsS "$SITE/voice/list.json?t=$(date +%s)" 2>/dev/null)"
+    if [ -n "$LIST" ]; then
+      LOST=""
+      for k in $TODO; do f="${PICK[$k]}"; ext="$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"; printf '%s' "$LIST" | grep -q "\"$k\.$ext\"" || LOST="$LOST $k.$ext"; done
+      [ -z "$LOST" ] && break
+    fi
+    sleep 10
+  done
   if [ -z "$LIST" ]; then printf '\033[33m! نەمتوانی لیستی دەنگەکانی سایتەکە بخوێنمەوە، خۆت سەیری بکە.\033[0m\n'
-  else
-    LOST=""
-    for k in $TODO; do f="${PICK[$k]}"; ext="$(printf '%s' "${f##*.}" | tr 'A-Z' 'a-z')"; printf '%s' "$LIST" | grep -q "\"$k\.$ext\"" || LOST="$LOST $k.$ext"; done
-    if [ -n "$LOST" ]; then printf '\033[33m! ئەمانە هێشتا لەسەر سایتەکە دەرنەکەوتوون:%s. چەند چرکەیەکی تر kn voices دووبارە بکەرەوە.\033[0m\n' "$LOST"
-    else ok "هەموو دەنگە نوێیەکان لەسەر سایتەکەن 🎉"; fi
-  fi
+  elif [ -n "$LOST" ]; then printf '\033[33m! پاش ٤ خولەک ئەمانە هێشتا لەسەر سایتەکە نین:%s. لە vercel.com ← Deployments سەیری بکە.\033[0m\n' "$LOST"
+  else ok "هەموو دەنگە نوێیەکان لەسەر سایتەکەن 🎉"; fi
   printf '\n✅ تەواو. ئەپەکە دابخە و بیکەرەوە. لە ☰ > دەنگی ڕێنمایی بە سۆرانی، ئەم دەنگانە نیشانەی فایلیان لەتەنیشتە و بۆ هەمووان کار دەکەن.\n'
   exit 0
 }
@@ -277,16 +294,17 @@ if [ -n "$APPCH" ]; then
   ok "ئەپی ئەندرۆید گۆڕاوە، APKی نوێ پێویستە"
   build_apk "$(git rev-parse HEAD)" || APK_FAIL=1
 fi
-deploy_vercel
 
-step "پشکنینی وەشانی سەر سایتەکە"
-LIVE="$(curl -fsS "$SITE/version.json?t=$(date +%s)" 2>/dev/null | sed -n 's/.*"v" *: *"\([^"]*\)".*/\1/p')"
+# v72: no "vercel --prod" any more: Vercel saw the push and builds the site by itself
 WANT="$(echo "$VER" | tr -dc 0-9)"
-if [ -n "$LIVE" ] && [ "$LIVE" = "$WANT" ]; then ok "سایتەکە ئێستا وەشانی $LIVE ـە 🎉"
-elif [ -n "$LIVE" ]; then printf '\033[33m! سایتەکە هێشتا %s نیشان دەدات. چەند چرکەیەکی تر جارێکی تر سەیری بکە.\033[0m\n' "$LIVE"
-else printf '\033[33m! نەمتوانی وەشانی سایتەکە بخوێنمەوە، خۆت سەیری بکە: %s\033[0m\n' "$SITE"; fi
+SITE_OK=1
+wait_site "$WANT" || SITE_OK=0
 if [ "$APK_FAIL" = 1 ]; then
-  printf '\n\033[31m✗ وێبەکە (web %s) بڵاو کرایەوە، بەڵام APKی نوێ نەهات. هۆکارەکە لە سەرەوەیە. کە چاک بوو بنووسە: kn apk\033[0m\n' "$WANT"
+  printf '\n\033[31m✗ وێبەکە (web %s) نێردرا بۆ GitHub، بەڵام APKی نوێ نەهات. هۆکارەکە لە سەرەوەیە. کە چاک بوو بنووسە: kn apk\033[0m\n' "$WANT"
+  exit 1
+fi
+if [ "$SITE_OK" = 0 ]; then
+  printf '\n\033[33m! وێبەکە (web %s) لەسەر GitHub ـە، بەڵام سایتەکە هێشتا نوێ نەبووەتەوە. سەرەوە بخوێنەوە.\033[0m\n' "$WANT"
   exit 1
 fi
 [ -n "$APPCH" ] && printf '\n📱 APKی نوێ لە Downloads ـە: Kurd-Nakhsha-new.apk ، بیکەرەوە و دایبمەزرێنە.\n'
