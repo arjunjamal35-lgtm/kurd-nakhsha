@@ -53,10 +53,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '73'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '74'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 14; // v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 15; // v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -427,10 +427,16 @@ function decodePolyline6(str) {
   return out;
 }
 const valhallaQuery = (from, to, via, costing) => ({ locations: [from, ...via, to].map((p) => ({ lat: p[0], lon: p[1] })), costing, alternates: via.length ? 0 : 2, format: 'osrm', directions_options: { units: 'kilometers' } });
+// v74: a routing server that hangs (weak signal) no longer keeps the routes screen loading for minutes
+const fetchT = (url, ms = 12000) => {
+  if (typeof AbortController === 'undefined') return fetch(url);
+  const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
+  return fetch(url, { signal: ac.signal }).finally(() => clearTimeout(t));
+};
 const fixGeometry = (d) => { d.routes.forEach((rt) => { if (typeof rt.geometry === 'string') rt.geometry = { coordinates: decodePolyline6(rt.geometry) }; }); return d; };
 async function fetchTruckData(from, to, via = []) {
   const q = valhallaQuery(from, to, via, 'truck');
-  const r = await fetch(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`);
+  const r = await fetchT(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`, 15000);
   if (!r.ok) throw new Error('truck');
   const d = await r.json();
   if (d.code !== 'Ok' || !d.routes?.length) throw new Error('truck');
@@ -445,9 +451,9 @@ async function fetchOfflineData(from, to, mode, vehicle, via) {
 }
 
 // v58: a second, different router (Valhalla, FOSSGIS public server) for more choice when OSRM gives fewer than 3 routes
-async function fetchValhallaAlts(from, to) {
-  const q = valhallaQuery(from, to, [], 'auto');
-  const r = await fetch(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`);
+async function fetchValhallaAlts(from, to, via = []) { // v74: keeps the stops (the last-try route used to skip them)
+  const q = valhallaQuery(from, to, via, 'auto');
+  const r = await fetchT(`https://valhalla1.openstreetmap.de/route?json=${encodeURIComponent(JSON.stringify(q))}`);
   if (!r.ok) throw new Error('alt');
   const d = await r.json();
   if (d.code !== 'Ok' || !d.routes?.length) throw new Error('alt');
@@ -516,7 +522,7 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
   const pts = [from, ...via, to].map((p) => `${p[1]},${p[0]}`).join(';');
   for (const base of data ? [] : ROUTERS[mode]) {
     try {
-      const r = await fetch(`${base}/${pts}?alternatives=${mode === 'car' && !via.length ? 3 : 'false'}&overview=full&geometries=geojson&steps=true`);
+      const r = await fetchT(`${base}/${pts}?alternatives=${mode === 'car' && !via.length ? 3 : 'false'}&overview=full&geometries=geojson&steps=true`);
       if (!r.ok) continue;
       const d = await r.json();
       if (d.code === 'Ok' && d.routes?.length) { data = d; break; }
@@ -528,7 +534,7 @@ async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) 
   }
   // v59: OSRM failed: the other router (Valhalla) is the last try for a car
   if (!data && mode === 'car' && navigator.onLine !== false) {
-    const alt = await withTimeout(fetchValhallaAlts(from, to).catch(() => null), 15000);
+    const alt = await withTimeout(fetchValhallaAlts(from, to, via).catch(() => null), 15000);
     if (alt?.routes?.length) data = alt;
   }
   if (!data) throw new Error('route');
@@ -755,6 +761,7 @@ function App() {
   const [demo, setDemo] = useState(false);
   const spoken = useRef({});
   const lastReroute = useRef(0);
+  const rerouteFails = useRef(0);
   const alerted = useRef({});
   const lastTouch = useRef(0);
   const lastBumpBell = useRef(0);
@@ -789,7 +796,7 @@ function App() {
       if (Array.isArray(a)) setShipped(a.filter((x) => x && x.type && Array.isArray(x.pos)).map((x, i) => ({ ...x, id: `s${i}-${x.type}`, t: x.t || 0, shipped: true })));
     }).catch(() => {});
   }, []);
-  const myReports = useMemo(() => reports.filter((r) => Date.now() - r.t < (REPORT_TTL[r.type] || 6) * 3600e3), [reports]);
+  const myReports = useMemo(() => reports.filter((r) => Date.now() - r.t < (REPORT_TTL[r.type] || 6) * 3600e3), [reports, clockTick]); // eslint-disable-line
   useEffect(() => { if (myReports.length !== reports.length) setReports(myReports); }, [myReports, reports.length, setReports]);
   const osmOn = true; // always on for everyone
   const [osmHaz, setOsmHaz] = useState(() => { try { return JSON.parse(localStorage.getItem('kw-osm-haz')) || { items: [] }; } catch { return { items: [] }; } });
@@ -960,17 +967,17 @@ function App() {
     if (Date.now() - nat < 864e5) return; // the whole country is fresh (less than a day old)
     if (Date.now() - osmBusy.current < 45000) return;
     if (Date.now() - (+localStorage.getItem('kw-haz-national-try') || 0) > 15 * 60e3) {
-      localStorage.setItem('kw-haz-national-try', String(Date.now()));
+      try { localStorage.setItem('kw-haz-national-try', String(Date.now())); } catch { /* full */ }
       osmBusy.current = Date.now();
       setOsmState('loading');
       fetch('/api/hazards').then((r) => (r.ok ? r.json() : Promise.reject(new Error('hazards')))).then((d) => {
         const items = (d.items || []).map((x) => x && Array.isArray(x.p) && ({ id: String(x.i), type: x.t === 'c' ? 'camera' : 'bump', sub: x.t === 'c' ? 'کامێرای خێرایی' : 'تاسە', ...(x.t === 'c' && x.l > 0 && x.l <= 140 ? { limit: x.l } : {}), pos: [+x.p[0], +x.p[1]], t: 0, source: 'osm' })).filter(Boolean);
         if (items.length < 50) throw new Error('too few');
         const v = { at: center, t: Date.now(), national: true, items };
-        try { localStorage.setItem('kw-osm-haz', JSON.stringify(v)); } catch { /* full */ }
-        localStorage.setItem('kw-haz-national', String(Date.now()));
         setOsmHaz(v); setOsmState('ok');
-      }).catch(() => { osmBusy.current = 0; localStorage.setItem('kw-haz-national-try', String(Date.now())); loadOsmArea(bbox, center); });
+        // v74: a full phone storage no longer throws the downloaded cameras away; "fresh for a day" is only noted when they were saved
+        try { localStorage.setItem('kw-osm-haz', JSON.stringify(v)); localStorage.setItem('kw-haz-national', String(Date.now())); } catch { /* full */ }
+      }).catch(() => { osmBusy.current = 0; try { localStorage.setItem('kw-haz-national-try', String(Date.now())); } catch { /* full */ } loadOsmArea(bbox, center); });
       return;
     }
     loadOsmArea(bbox, center);
@@ -1236,6 +1243,7 @@ function App() {
   const demoRef = useRef(false);
   demoRef.current = demo;
   const lastFixT = useRef({ p: null, t: 0, v: 0 });
+  const lastMoveAt = useRef(Date.now());
   const handleFix = useCallback((p, gpsHeading, gpsSpeed) => {
     const prev = lastFix.current;
     if (gpsSpeed == null || isNaN(gpsSpeed)) { // some phones never report speed: work it out from the last fixes
@@ -1251,18 +1259,26 @@ function App() {
     if ((h == null || isNaN(h)) && prev && haversine(prev, p) > 4) h = bearing(prev, p);
     if (h != null && !isNaN(h)) setHeading(h);
     setSpeed(Math.round(gpsSpeed * 3.6));
+    if (gpsSpeed * 3.6 >= 5) lastMoveAt.current = Date.now(); // v74: also at a steady speed (cruise control), not only when the number changes
     if (!prev || haversine(prev, p) > 1.5) lastFix.current = p;
     setPos(p);
   }, []);
 
   const watchId = useRef(null);
+  const watchKind = useRef(null); // v74: 'bg' (Android plugin) or 'web' (browser GPS), so each is stopped the right way
+  const stopGpsWatch = () => {
+    const id = watchId.current; if (id == null) return;
+    if (watchKind.current === 'web') { try { navigator.geolocation.clearWatch(id); } catch { /* ignore */ } }
+    else if (id !== 'native' && BgGeo) { try { Promise.resolve(BgGeo.removeWatcher({ id })).catch(() => {}); } catch { /* ignore */ } }
+    watchId.current = null; watchKind.current = null;
+  };
   const startGps = useCallback((recenter = true) => {
     if (!navigator.geolocation) { setGpsState('error'); flash('ئەم وێبگەڕە GPS ـی نییە', 'err'); return; }
     if (recenter) setFollow(true);
     if (watchId.current != null) return;
     setGpsState('asking');
     if (BgGeo) { // Android app: GPS that keeps working in the background / with the phone locked
-      watchId.current = 'native';
+      watchId.current = 'native'; watchKind.current = 'bg';
       let started;
       try { started = BgGeo.addWatcher({
         backgroundTitle: 'Kurd Nakhsha لە کاردایە',
@@ -1271,6 +1287,8 @@ function App() {
       }, (loc, err) => {
         if (err) {
           setGpsState(err.code === 'NOT_AUTHORIZED' ? 'denied' : 'error');
+          // v74: no watcher runs after this error, so free the slot: the GPS button or coming back to the app starts a new one
+          if (err.code === 'NOT_AUTHORIZED') stopGpsWatch();
           if (err.code === 'NOT_AUTHORIZED') { flash('مۆڵەتی شوێن بدە بە ئەپەکە', 'err'); if (window.confirm('ئەپەکە پێویستی بە شوێنەکەتە. ڕێکخستنەکان بکرێتەوە؟')) BgGeo.openSettings(); }
           return;
         }
@@ -1280,13 +1298,14 @@ function App() {
         if (loc.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
       }); } catch (e) { started = Promise.reject(e); }
-      Promise.resolve(started).then((id) => { if (watchId.current === 'native') watchId.current = id || 'native'; }).catch((e) => { nativeDiag.err = String(e?.message || e || 'error').slice(0, 60); watchId.current = null; startGpsWeb(); });
+      Promise.resolve(started).then((id) => { if (watchId.current === 'native') watchId.current = id || 'native'; }).catch((e) => { nativeDiag.err = String(e?.message || e || 'error').slice(0, 60); watchId.current = null; watchKind.current = null; startGpsWeb(); });
       return;
     }
     startGpsWeb();
   }, [handleFix, flash]); // eslint-disable-line
   function startGpsWeb() { // the browser's own GPS (website, or if the Android plugin failed)
     if (watchId.current != null) return;
+    watchKind.current = 'web';
     watchId.current = navigator.geolocation.watchPosition(
       (p) => {
         setGpsState('ok');
@@ -1295,7 +1314,7 @@ function App() {
         if (p.coords.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([p.coords.latitude, p.coords.longitude], p.coords.heading, p.coords.speed);
       },
-      (e) => { setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) { navigator.geolocation.clearWatch(watchId.current); watchId.current = null; } flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err'); },
+      (e) => { setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) stopGpsWatch(); flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err'); },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   }
@@ -1328,7 +1347,6 @@ function App() {
     try { localStorage.setItem('kw-last-pos', JSON.stringify([+pos[0].toFixed(4), +pos[1].toFixed(4)])); } catch { /* ignore */ }
   }, [pos]);
 
-  const lastMoveAt = useRef(Date.now());
   useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
   const navNow = useRef(null); navNow.current = nav;
   useEffect(() => {
@@ -1336,13 +1354,13 @@ function App() {
     const t = setInterval(() => {
       // v73: while the phone warns by itself (app 1.12+), the GPS stays on for 30 minutes of standing still (a long checkpoint)
       const idle = document.visibilityState === 'hidden' && !navNow.current && Date.now() - lastMoveAt.current > (watchArmed.current ? 30 : 15) * 60000;
-      if (idle && watchId.current && watchId.current !== 'native') { try { Promise.resolve(BgGeo.removeWatcher({ id: watchId.current })).catch(() => {}); } catch { /* ignore */ } watchId.current = null; setGpsState('idle'); }
+      if (idle && watchId.current != null && watchId.current !== 'native') { stopGpsWatch(); setGpsState('idle'); }
     }, 60000);
     const back = () => { if (document.visibilityState === 'visible' && watchId.current == null) { lastMoveAt.current = Date.now(); startGps(false); } };
     document.addEventListener('visibilitychange', back);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', back); };
   }, []); // eslint-disable-line
-  useEffect(() => { startGps(false); return () => { if (watchId.current != null) navigator.geolocation.clearWatch(watchId.current); }; }, []); // eslint-disable-line
+  useEffect(() => { startGps(false); return () => stopGpsWatch(); }, []); // eslint-disable-line
 
   // ----- self-update: when a new version is published, open phones load it by themselves -----
   // (never in the middle of a navigation: it waits until the trip ends)
@@ -1545,8 +1563,11 @@ function App() {
 
   /* ----- routing ----- */
   const getOrigin = () => pos || M.current?.getCenter() || DEFAULT_CENTER;
+  const planId = useRef(0); // v74: only the newest route request may fill the routes screen
   const planRoute = async (p = place) => {
     if (!p) return;
+    const myPlan = ++planId.current;
+    const fresh = () => planId.current === myPlan;
     if (!pos) flash('GPS نەدۆزرایەوە — ڕێگا لە ناوەڕاستی نەخشەوە حیساب دەکرێت', 'warn');
     setPlace(p); setRouteIdx(0); setSheet('routes'); setFollow(false);
     setRouteSets({ car: 'loading', foot: 'loading' });
@@ -1556,12 +1577,13 @@ function App() {
     ['car', 'foot'].forEach((m) => {
       fetchRoutes(from, p.pos, m, vehicle)
         .then((rs) => {
+          if (!fresh()) return;
           setRouteSets((s) => ({ ...s, [m]: rs }));
           if (m === 'car' && vehicle !== 'truck' && navigator.onLine !== false) {
-            moreRoutes(rs, from, p.pos).then((more) => { if (more) setRouteSets((s) => (s.car === rs ? { ...s, car: more } : s)); });
+            moreRoutes(rs, from, p.pos).then((more) => { if (more && fresh()) setRouteSets((s) => (s.car === rs ? { ...s, car: more } : s)); });
           }
         })
-        .catch(() => setRouteSets((s) => ({ ...s, [m]: 'error' })));
+        .catch(() => { if (fresh()) setRouteSets((s) => ({ ...s, [m]: 'error' })); });
     });
   };
 
@@ -1573,7 +1595,7 @@ function App() {
     if (withDemo) { lastFix.current = null; handleFix(route.coords[0], bearing(route.coords[0], route.coords[Math.min(3, route.coords.length - 1)]), 0); }
     primeAudio();
     setTimeout(() => {
-      if (!voiceOn) return;
+      if (!voiceOn || navNow.current?.route !== route) return; // v74: the trip was stopped in the first second: say nothing
       say(['start']);
       const first = route.steps[1];
       if (!first) return;
@@ -1588,10 +1610,12 @@ function App() {
     }, 1400);
   };
   // a location someone sent: open it on the map (asks first if a trip is running)
-  const lastIncoming = useRef('');
+  const lastIncoming = useRef({ url: '', t: 0 });
   const openIncoming = async (url) => {
-    if (!url || url === lastIncoming.current) return;
-    lastIncoming.current = url;
+    // v74: the same link is dropped only when it comes twice within a few seconds (launch + open events),
+    // so it can be opened again later, also after "no" to stopping the trip
+    if (!url || (url === lastIncoming.current.url && Date.now() - lastIncoming.current.t < 4000)) return;
+    lastIncoming.current = { url, t: Date.now() };
     let r = parseLocation(url);
     if (!r && /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl|g\.co)\//i.test(url)) { // short Google link: ask our server where it leads
       try { const d = await (await fetch(`/api/resolve?u=${encodeURIComponent(url)}`)).json(); r = d.lat != null ? { pos: [d.lat, d.lng], label: '' } : parseLocation(d.url); } catch { /* offline */ }
@@ -1623,7 +1647,8 @@ function App() {
   }, []); // eslint-disable-line
 
   const stopNav = () => {
-    if (nav && !demo) logTrip(nav.along, nav.startedAt);
+    planId.current++;
+    if (nav && !demo) logTrip((nav.done || 0) + nav.along, nav.startedAt);
     setNav(null); setDemo(false); setRouteSets({ car: null, foot: null }); setPlace(null); setSheet('home'); setFollow(true);
     stopVoice(); M.current?.resetView();
   };
@@ -1668,7 +1693,7 @@ function App() {
     }
     if (haversine(pos, r.coords[r.coords.length - 1]) < cfg.arrive || remaining < cfg.arrive * 0.7) {
       speakNav(['arrive'], voiceOn);
-      if (!demo) logTrip(Math.max(nav.along, snap.along), nav.startedAt);
+      if (!demo) logTrip((nav.done || 0) + Math.max(nav.along, snap.along), nav.startedAt);
       setNav(null); setDemo(false); setSheet('arrived'); M.current?.resetView(); return;
     }
     if (snap.dist > cfg.offRoute && !demo) {
@@ -1676,7 +1701,11 @@ function App() {
       if (off >= 3 && Date.now() - lastReroute.current > 12000) {
         lastReroute.current = Date.now();
         flash('ڕێگای نوێ دەدۆزرێتەوە…', 'warn'); speakNav(['rerouting'], voiceOn);
-        fetchRoutes(pos, r.coords[r.coords.length - 1], r.mode, r.truck ? 'truck' : vehicle, (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5))).then((rs) => { setNav((n) => n && { ...n, route: rs[0], along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 }); }).catch(() => {});
+        // v74: the new route only replaces the route it was asked for (a late answer can't land on a newer trip),
+        // the km already driven are kept for the trip log, and after a failure it waits a minute before trying again
+        fetchRoutes(pos, r.coords[r.coords.length - 1], r.mode, r.truck ? 'truck' : vehicle, (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5)))
+          .then((rs) => { rerouteFails.current = 0; setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); })
+          .catch(() => { lastReroute.current = Date.now() + 48000; if (!rerouteFails.current++) flash('ڕێگای نوێ نەدۆزرایەوە — ئینتەرنێت بپشکنە', 'err'); });
       }
       setNav((n) => n && { ...n, offCount: off, offDist: snap.dist });
       return;
@@ -1720,7 +1749,9 @@ function App() {
   const [reportLimit, setReportLimit] = useState(null);
   const chooseType = (t) => { setReportType(t); setReportSub(reportById[t].subs[0] || ''); setReportLimit(t === 'camera' ? 60 : null); };
   const submitReport = (type, sub, limit, at) => {
-    const where = at || navView?.pos || pos || M.current?.getCenter() || DEFAULT_CENTER;
+    // v74: "at my location" with no GPS yet used to put the report in the middle of the map, for everyone
+    if (!at && !navView?.pos && !pos) { flash('GPS نەدۆزرایەوە — چاوەڕێ بکە، یان «لەسەر نەخشە» هەڵبژێرە', 'err'); return; }
+    const where = at || navView?.pos || pos;
     const item = { id: Date.now(), type, sub, pos: where, t: Date.now(), up: 0 };
     if (type === 'camera' && limit) item.limit = limit;
     // v46: the same thing is already on the map within 40 m: count it as a "still there" vote instead of a second pin
@@ -1859,6 +1890,8 @@ function App() {
     }
     try {
       const res = await Promise.resolve(KnNav.plan({ plan: JSON.stringify(plan) }));
+      // v74: the trip ended while the phone was reading the plan (arrival): stop it, so the page does not stay quiet
+      if (!navNow.current) { navArmed.current = false; Promise.resolve(KnNav.stop()).catch(() => {}); return; }
       navArmed.current = !!res?.armed;
       knLimits.current = !!res?.limits;
       if (withRoute) planSent.current.route = tag;
@@ -2254,9 +2287,10 @@ function App() {
     const r = nav.route;
     const dest = r.coords[r.coords.length - 1];
     const left = (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5));
+    if (!navView?.pos && !pos) { flash('GPS نەدۆزرایەوە — چاوەڕێ بکە و دووبارە هەوڵبدەوە', 'err'); return; } // v74: was worked out from the start of the route
     flash('ڕێگا لە ڕێی ئەو شوێنەوە دەدۆزرێتەوە…');
     fetchRoutes(navView?.pos || pos || r.coords[0], dest, r.mode, r.truck ? 'truck' : vehicle, [...left, x.pos].sort((a, b) => snapToLine(a, r.coords, r.cum).along - snapToLine(b, r.coords, r.cum).along))
-      .then((rs) => { setNav((n) => n && { ...n, route: rs[0], along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 }); setSheet('nav'); setAlong({ cat: null, list: null }); flash(`${x.name} زیاد کرا وەک وەستان ✓`); })
+      .then((rs) => { setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); setSheet('nav'); setAlong({ cat: null, list: null }); flash(`${x.name} زیاد کرا وەک وەستان ✓`); })
       .catch(() => flash('ڕێگا نەدۆزرایەوە — دووبارە هەوڵبدەوە', 'err'));
   };
 
@@ -2352,6 +2386,10 @@ function App() {
     if (nav && navView) M.current?.followNav(navView.pos, navView.heading, speed, nav.route.mode);
     else M.current?.followFree(pos, 16, panelH);
   };
+
+  // v74: during a trip there is no "home" screen: going back from favourites, saved routes, search or a place
+  // used to show the home bar, which has no stop button and no arrival time. Now it returns to the trip screen.
+  useEffect(() => { if (nav && sheet === 'home') setSheet('nav'); }, [!!nav, sheet]); // eslint-disable-line
 
   /* ----- phone "back" gesture / button: go back inside the app instead of closing it ----- */
   const goBack = () => {

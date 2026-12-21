@@ -72,6 +72,7 @@ public class KnOffline extends Plugin {
     private static final long MAX_UNPACKED = 600L * 1024 * 1024;
 
     private volatile Thread worker;
+    private volatile boolean sleeping; // v74: the worker is only waiting between tries (safe to wake it on "pause")
     private volatile boolean stopFlag;
     private volatile String state = "none";
     private volatile String error = "";
@@ -276,12 +277,31 @@ public class KnOffline extends Plugin {
         total = all;
         done = 0; // the real count comes as soon as the download looks at what is already on the phone
         Thread t = new Thread(() -> {
+            // v74: keep the phone and the Wi-Fi awake for the whole download (hundreds of MB), also with the screen off
+            android.os.PowerManager.WakeLock wl = null;
+            android.net.wifi.WifiManager.WifiLock wf = null;
+            try {
+                android.os.PowerManager pmg = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                wl = pmg.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "KurdNakhsha:download");
+                wl.setReferenceCounted(false);
+                wl.acquire(3 * 60 * 60 * 1000L); // at most 3 hours
+            } catch (Exception ignored) { wl = null; }
+            try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    wf = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KurdNakhsha:download");
+                    wf.setReferenceCounted(false);
+                    wf.acquire();
+                }
+            } catch (Exception ignored) { wf = null; }
             try {
                 run(version, items, extras);
             } catch (Exception e) {
                 if (stopFlag) state = "paused";
                 else { state = "error"; error = String.valueOf(e.getMessage()); }
             } finally {
+                try { if (wl != null && wl.isHeld()) wl.release(); } catch (Exception ignored) { }
+                try { if (wf != null && wf.isHeld()) wf.release(); } catch (Exception ignored) { }
                 worker = null;
                 if ("downloading".equals(state) || "checking".equals(state)) state = "none";
                 progress();
@@ -427,7 +447,8 @@ public class KnOffline extends Plugin {
                 if (stopFlag) throw e;
                 if (++tries > 6) throw new IOException("net");
                 progress();
-                Thread.sleep(Math.min(30000, 3000L * tries));
+                sleeping = true;
+                try { Thread.sleep(Math.min(30000, 3000L * tries)); } finally { sleeping = false; }
             }
         }
         if (part.length() != it.size) {
@@ -524,6 +545,8 @@ public class KnOffline extends Plugin {
     @PluginMethod
     public void stop(PluginCall call) {
         stopFlag = true;
+        Thread w = worker;
+        if (w != null && sleeping) w.interrupt(); // v74: don't wait up to 30 s for the next try to notice the pause
         state = "paused";
         call.resolve(snapshot());
     }
@@ -532,6 +555,7 @@ public class KnOffline extends Plugin {
     public void remove(PluginCall call) {
         stopFlag = true;
         Thread w = worker;
+        if (w != null && sleeping) w.interrupt();
         if (w != null) { try { w.join(5000); } catch (InterruptedException ignored) { } }
         searchGen.incrementAndGet();
         synchronized (this) {

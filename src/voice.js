@@ -146,6 +146,7 @@ export function voiceStats() {
 
 /* ---------- playback queue ---------- */
 let queueToken = 0;
+let curFin = null; // v74: ends the clip that is playing when the voice is stopped
 const audio = typeof Audio !== 'undefined' ? new Audio() : null;
 
 // resolves true when the clip played, false when the phone could not play it
@@ -153,11 +154,13 @@ function playUrl(url, token) {
   return new Promise((res) => {
     if (!audio || token !== queueToken) return res(true);
     let done = false;
-    let fin = (ok) => { if (!done) { done = true; res(ok); } };
+    let fin = (ok) => { if (!done) { done = true; if (curFin === fin) curFin = null; res(ok); } };
     audio.src = url;
     // a clip can hang (phone call, Bluetooth switch, app in background): never wait more than 12 s
-    const guard = setTimeout(() => { try { audio.pause(); } catch { /* ignore */ } fin(true); }, 12000);
+    // v74: only pauses when this same clip is still the one playing (it used to cut off a later prompt)
+    const guard = setTimeout(() => { try { if (token === queueToken && curFin === fin) audio.pause(); } catch { /* ignore */ } fin(true); }, 12000);
     const fin0 = fin; fin = (ok) => { clearTimeout(guard); fin0(ok); };
+    curFin = fin;
     audio.onended = () => fin(true);
     audio.onerror = () => fin(false);
     audio.play().catch((e) => fin(e?.name === 'NotAllowedError'));
@@ -184,6 +187,7 @@ export function stopVoice() {
   queueToken++; generation++;
   chain = Promise.resolve();
   try { audio?.pause(); } catch { /* ignore */ }
+  if (curFin) { const f = curFin; curFin = null; f(true); }
   try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
 }
 

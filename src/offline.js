@@ -45,7 +45,10 @@ const hasKey = (k) => { try { return !!localStorage.getItem(k); } catch { return
 // remember what the phone has, so search and routes know at once without asking the plugin
 function remember(s) {
   const ready = !!s?.ready;
-  setFlag(ready ? String(s.version || '1') : null);
+  const ver = ready ? String(s.version || '1') : null;
+  // v74: a new map file (monthly update) or a removed one: open the file again, so old positions are not read from it
+  try { if (ver !== localStorage.getItem(FLAG)) pm = null; } catch { pm = null; }
+  setFlag(ver);
   setKey(ROADS, ready && s.has?.roads && s.routing ? '1' : null);
   setKey(PLACES, ready && s.has?.places ? '1' : null);
 }
@@ -73,7 +76,8 @@ class NativeSource {
   }
 }
 // the reader is only loaded inside the Android app, so the website does not grow
-let pm = null;
+// (declared with var: remember() above may run first and clears it when the file changes)
+var pm = null; // eslint-disable-line no-var
 const pack = () => (pm ||= import('pmtiles').then(({ PMTiles }) => new PMTiles(new NativeSource())));
 async function readExtra(name) { const r = await plugin.readFile({ name }); return b64(r.data); }
 

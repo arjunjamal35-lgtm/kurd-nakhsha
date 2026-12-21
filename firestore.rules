@@ -87,6 +87,12 @@ service cloud.firestore {
         && request.resource.data.lat is number && request.resource.data.lng is number
         && request.resource.data.dest is string && request.resource.data.dest.size() <= 60
         && request.resource.data.until is int && request.resource.data.until <= request.time.toMillis() + 21600000
+        // v74: the other fields must be the small numbers the app writes (a text of up to 1 MB used to be accepted)
+        && (!('eta' in request.resource.data) || request.resource.data.eta is int)
+        && (!('left' in request.resource.data) || request.resource.data.left is int)
+        && (!('at' in request.resource.data) || request.resource.data.at is int)
+        && (!('done' in request.resource.data) || request.resource.data.done is bool)
+        && (!('startedAt' in request.resource.data) || request.resource.data.startedAt is timestamp)
         && (resource == null || resource.data.done == false)
         && (resource == null || request.time.toMillis() < resource.data.until);
       allow delete: if false;

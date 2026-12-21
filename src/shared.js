@@ -80,7 +80,8 @@ export function watchReports(onData, onError) {
       temp = snap.docs.map(clean).filter(Boolean); emit();
       if (NATIVE) writeList(TEMP_KEY, temp);
     }, (e) => onError?.(e));
-    const q2 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>=', now + TWO_DAYS), fs.limit(5000));
+    // v74: newest first, so when there are more than 5,000 cameras and bumps it is the oldest that are left out (not the newest)
+    const q2 = fs.query(fs.collection(db, 'reports'), fs.where('expiresAt', '>=', now + TWO_DAYS), fs.orderBy('expiresAt', 'desc'), fs.limit(5000));
     stopPerm = fs.onSnapshot(q2, (snap) => {
       if (snap.metadata?.fromCache && snap.empty) return; // v53: keep the cameras kept on the phone
       perm = snap.docs.map(clean).filter((r) => r && LONG.includes(r.type));
@@ -164,8 +165,13 @@ async function flushOutbox() {
   const { db, fs } = api;
   try {
     for (const x of list) {
-      await writeReport(fs, db, x);
-      writeList(OUTBOX, outboxItems().filter((y) => y.t !== x.t)); // sent: take it off the list at once
+      try { await writeReport(fs, db, x); }
+      catch (e) {
+        // v74: a report the server refuses (outside the map's area, for example) is dropped, so it no longer
+        // holds back every report queued after it; any other error (no connection) waits for next time
+        if (!/permission|invalid-argument/i.test(String(e?.code || e))) throw e;
+      }
+      writeList(OUTBOX, outboxItems().filter((y) => y.t !== x.t)); // sent (or refused): take it off the list at once
       outboxChanged();
     }
   } catch { /* still no connection: try again next time */ } finally { flushing = false; }

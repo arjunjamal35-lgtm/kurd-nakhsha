@@ -49,8 +49,12 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
   const hazards = [];
   let lastBump = -1e9;
   const seen = new Set();
+  // v74: only reports within about 1 km of the route are measured exactly. Measuring thousands of cameras and bumps
+  // from all of Iraq against a long route froze the page for a moment every 10 seconds.
+  const near = routeCells(route);
   for (const rep of reports) {
     if (!rep || !rep.pos || alerted[rep.id]) continue;
+    if (!near.has(cellOf(rep.pos[0], rep.pos[1]))) continue;
     const rs = snapToLine(rep.pos, route.coords, route.cum, 0);
     if (rs.dist >= 35 || rs.along <= along) continue;
     const id = 'h:' + rep.id;
@@ -67,6 +71,27 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     out.push(h);
   }
   return { prompts, hazards: out };
+}
+
+const CELL = 0.01; // about 1.1 km
+const cellOf = (lat, lng) => `${Math.floor(lat / CELL)},${Math.floor(lng / CELL)}`;
+const cellsCache = new WeakMap();
+// every ~1 km square the route passes through, and the squares around them
+function routeCells(route) {
+  let s = cellsCache.get(route);
+  if (s) return s;
+  s = new Set();
+  const c = route.coords;
+  const add = (lat, lng) => { const i = Math.floor(lat / CELL), j = Math.floor(lng / CELL); for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) s.add(`${i + x},${j + y}`); };
+  for (let k = 0; k < c.length; k++) {
+    add(c[k][0], c[k][1]);
+    if (k + 1 < c.length) { // a long straight piece: also the squares in between
+      const n = Math.min(200, Math.floor(Math.max(Math.abs(c[k + 1][0] - c[k][0]), Math.abs(c[k + 1][1] - c[k][1])) / CELL));
+      for (let t = 1; t <= n; t++) add(c[k][0] + ((c[k + 1][0] - c[k][0]) * t) / (n + 1), c[k][1] + ((c[k + 1][1] - c[k][1]) * t) / (n + 1));
+    }
+  }
+  cellsCache.set(route, s);
+  return s;
 }
 
 /** Ids KnNav said while the page was hidden, put back where the page keeps them. */

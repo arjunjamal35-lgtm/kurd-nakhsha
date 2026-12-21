@@ -10,14 +10,19 @@ const SERVERS = [
 ];
 const BUMP_KINDS = 'bump|hump|table|cushion|yes|dip|speed_bump|speed_hump|rumble_strip';
 const BOX = '29.0,38.7,37.4,48.8';
-const QUERY = `[out:json][timeout:90];(node["highway"="speed_camera"](${BOX});node["traffic_calming"~"^(${BUMP_KINDS})$"](${BOX});way["traffic_calming"~"^(${BUMP_KINDS})$"](${BOX}););out center tags;`;
+// v74: the function may only run 60 s (vercel.json), so the query asks for at most 30 s and each server gets
+// the time that is left; before, the first slow server used all 60 s and the other servers were never asked
+const QUERY = `[out:json][timeout:30];(node["highway"="speed_camera"](${BOX});node["traffic_calming"~"^(${BUMP_KINDS})$"](${BOX});way["traffic_calming"~"^(${BUMP_KINDS})$"](${BOX}););out center tags;`;
 
 export default async function handler(req, res) {
   if (!allowed(req)) return res.status(403).json({ error: 'forbidden' });
+  const deadline = Date.now() + 55000;
   for (const s of SERVERS) {
+    const left = deadline - Date.now();
+    if (left < 4000) break;
     try {
       const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 55000);
+      const t = setTimeout(() => ctrl.abort(), Math.min(32000, left));
       const r = await fetch(s, { method: 'POST', body: `data=${encodeURIComponent(QUERY)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'KurdNakhsha/1.0' }, signal: ctrl.signal });
       clearTimeout(t);
       if (!r.ok) continue;
@@ -41,5 +46,6 @@ export default async function handler(req, res) {
       return res.status(200).json({ at: Date.now(), items });
     } catch { /* next server */ }
   }
+  res.setHeader('Cache-Control', 'public, s-maxage=300'); // v74: while Overpass is down, ask it at most every 5 minutes
   return res.status(502).json({ error: 'all overpass servers failed' });
 }

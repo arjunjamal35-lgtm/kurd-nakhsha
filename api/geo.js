@@ -1,4 +1,4 @@
-import { allowed } from './_guard.js';
+import { allowed, tooMany } from './_guard.js';
 // Place search through our own server, used when a phone cannot reach the search servers directly
 // (blocked by the internet provider, slow, or temporarily refusing too many requests). Answers are cached.
 const TARGETS = {
@@ -13,6 +13,7 @@ export default async function handler(req, res) {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(req.query)) if (k !== 's' && typeof v === 'string' && v.length < 400) params.set(k, v);
   if (!params.get('q') || params.get('q').length > 200) return res.status(400).json({ error: 'bad query' });
+  if (tooMany(req, 300, 600e3)) return res.status(429).json({ error: 'too_many' }); // v74: a limit per address
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 9000);

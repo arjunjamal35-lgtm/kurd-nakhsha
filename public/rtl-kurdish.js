@@ -39,6 +39,8 @@
   // ---- simple bidi: enough for map labels (Kurdish/Arabic with Latin words and numbers) ----
   function cls(ch) {
     var c = ch.codePointAt(0);
+    // v74: Arabic-Indic digits (٠-٩ and ۰-۹) are numbers, read left to right: "٦٠" was drawn as "٠٦"
+    if ((c >= 0x0660 && c <= 0x0669) || (c >= 0x06F0 && c <= 0x06F9)) return 'L';
     if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFEFC)) return 'R';
     if (/[0-9A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/.test(ch)) return 'L';
     return 'N';

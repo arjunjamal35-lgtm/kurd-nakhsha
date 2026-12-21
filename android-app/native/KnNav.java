@@ -228,7 +228,8 @@ public class KnNav extends Plugin {
         if (voiceRoute.isEmpty()) voiceRoute = "auto";
         if (p.has("along")) {
             double a = p.getDouble("along");
-            if (a >= 0 && a <= total) { along = a; hint = indexAt(a); }
+            // v74: a plan for the same route never moves the car back (the page can be behind while the screen is locked)
+            if (a >= 0 && a <= total && (p.has("coords") || a >= along)) { along = a; hint = indexAt(a); }
         }
         if (p.has("clips")) {
             File dir = new File(filesDir, "kn-nav");
@@ -256,10 +257,12 @@ public class KnNav extends Plugin {
             }
         }
         prompts.clear();
+        // v74: on the same route, what was already said here (and the page does not know yet) is not loaded again
+        boolean keepSaid = !newRoute && !p.has("coords");
         JSONArray ps = p.optJSONArray("prompts");
-        for (int i = 0; ps != null && i < ps.length(); i++) prompts.add(prompt(ps.getJSONObject(i), false));
+        for (int i = 0; ps != null && i < ps.length(); i++) { Prompt x = prompt(ps.getJSONObject(i), false); if (!(keepSaid && said.contains(x.id))) prompts.add(x); }
         JSONArray hs = p.optJSONArray("hazards");
-        for (int i = 0; hs != null && i < hs.length(); i++) prompts.add(prompt(hs.getJSONObject(i), true));
+        for (int i = 0; hs != null && i < hs.length(); i++) { Prompt x = prompt(hs.getJSONObject(i), true); if (!(keepSaid && said.contains(x.id))) prompts.add(x); }
         // v66: [[from, to, km/h], …] along the route, and the same settings as the page
         JSONArray lm = p.optJSONArray("limits");
         if (lm != null) {
@@ -388,6 +391,7 @@ public class KnNav extends Plugin {
 
     void disarm() {
         armed = false;
+        speedMps = 0;
         prompts.clear();
         main.post(queue::clear); // v67: the queue is only touched on the main thread (this runs on the plugin thread)
     }
@@ -425,7 +429,8 @@ public class KnNav extends Plugin {
             else out = new ArrayList<>();
         }
         // v73: while the car moves, keep the phone awake between fixes (for 3 minutes after the last moving fix)
-        if (sp >= 2 || speedMps >= 2 || freeSpeed >= 2) holdWake();
+        // v74: only the speed of the mode in use (the last trip's speed stayed set and kept the phone awake while parked)
+        if (sp >= 2 || (armed ? speedMps : freeSpeed) >= 2) holdWake();
         for (Prompt p : out) say(p);
     }
 

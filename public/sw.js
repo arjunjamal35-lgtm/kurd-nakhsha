@@ -51,7 +51,7 @@ async function cacheFirst(req, cacheName) {
 async function staleWhileRevalidate(req, cacheName) {
   const c = await caches.open(cacheName);
   const hit = await c.match(req);
-  const fresh = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; });
+  const fresh = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()).catch(() => {}); return res; });
   if (hit) { fresh.catch(() => {}); return hit; }
   return fresh;
 }
@@ -61,8 +61,9 @@ async function tile(req) {
   if (hit) return hit;
   const res = await fetch(req);
   if (res.ok) {
-    await c.put(req, res.clone());
-    if (++tileWrites % 200 === 0) trim(TILES, MAX_TILES);
+    // v74: a full phone storage used to turn a tile that did come from the internet into an empty square
+    try { await c.put(req, res.clone()); } catch { trim(TILES, MAX_TILES / 2).catch(() => {}); }
+    if (++tileWrites % 200 === 0) trim(TILES, MAX_TILES).catch(() => {});
   }
   return res;
 }
@@ -71,9 +72,15 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.hostname === 'tiles.openfreemap.org') { e.respondWith(tile(req)); return; }
+  if (url.hostname === 'tiles.openfreemap.org') {
+    // v74: the map style and the list of map pieces (/planet) change every week: the phone's copy is used now and a
+    // fresh one is fetched for next time (they were kept for ever, so a phone could keep asking for pieces that are gone)
+    if (url.pathname.startsWith('/styles/') || url.pathname === '/planet') { e.respondWith(staleWhileRevalidate(req, TILES)); return; }
+    e.respondWith(tile(req)); return;
+  }
   if (url.origin !== location.origin) return;
   const p = url.pathname;
+  if (p.endsWith('.apk')) return; // v74: the app file is not kept in the phone's cache
   // v67: only the app's own page is kept as "/" (opening download.html used to replace it, so the app opened
   // offline showed the download page); other pages are kept under their own address
   if (req.mode === 'navigate') { e.respondWith(networkFirst(req, STATIC, p === '/' || p === '/index.html' ? '/' : undefined)); return; }

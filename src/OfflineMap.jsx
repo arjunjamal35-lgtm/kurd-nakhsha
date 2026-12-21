@@ -25,7 +25,7 @@ export default function OfflineMap({ native, flash, nav, onOldApp }) {
     return onOfflineProgress(setSt);
   }, []);
   useEffect(() => {
-    if (!open || !offlineSupported || info) return;
+    if (!open || !offlineSupported || (info && !info.failed)) return; // v74: asks again after a failure (menu opened with no internet)
     offlineInfo().then(setInfo).catch(() => setInfo({ failed: true }));
   }, [open]); // eslint-disable-line
 

@@ -54,6 +54,7 @@ export default async function handler(req, res) {
     const url = `https://${REGION}-speech.googleapis.com/v2/projects/${project}/locations/${REGION}/recognizers/_:recognize`;
     const r = await fetch(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(25000), // v74: never wait for Google for ever
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ config: { autoDecodingConfig: {}, languageCodes: ['ckb-IQ'], model: 'chirp_2' }, content: audio.toString('base64') }),
     });

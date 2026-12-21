@@ -1,5 +1,6 @@
 {
   "functions": {
-    "api/hazards.js": { "maxDuration": 60 }
+    "api/hazards.js": { "maxDuration": 60 },
+    "api/overpass.js": { "maxDuration": 30 }
   }
 }
