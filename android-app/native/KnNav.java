@@ -35,6 +35,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
+ * v73: free driving (no route) is spoken here too while the screen is locked: the page hands over the
+ *      reports around the car (cameras, bumps, checkpoints, police, the user's own ones…) with watch(), and
+ *      this plugin warns for what is ahead from the phone's own GPS, with the same rules as the page.
+ *      Before, without a route only the page spoke, and Android stops the page soon after locking: one
+ *      alert, then silence. A wake lock keeps the phone awake between fixes while the car moves.
  * v67: the waiting prompts (queue) are only changed on the main thread (a rare crash with the screen locked).
  * v54: spoken directions with the phone locked or the app in the background.
  *
@@ -52,7 +57,25 @@ public class KnNav extends Plugin {
         String[] covers = new String[0]; // prompts this one already says ("…then turn left"): dropped when it is said
         int limit; // v66: a camera's speed limit (0 = none): "you are too fast" is added when the car is over it
         boolean speed; // v66: a speed-limit prompt (not one of the page's own ids)
+        boolean free;  // v73: from free driving (watch), uses its own clips and voice route
+        String spot;   // v73: the report it is about (dropped if the car passed it while waiting)
     }
+
+    // v73: free driving: the reports around the car, how close each one is, and the roads with a speed limit
+    static final class Spot { String id; double lat, lon; String[] keys; String text, chime; int limit; boolean bump; }
+    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedSpeed; }
+    static final class Way { double[] la, lo; int fwd, bwd, lim; double s, n, w, e; }
+    private boolean watchOn;
+    private String watchVoice = "auto";
+    private final List<Spot> spots = new ArrayList<>();
+    private final Map<String, Track> tracks = new HashMap<>();
+    private final Map<String, String> wclips = new HashMap<>();
+    private List<Way> ways = new ArrayList<>();
+    private double prevLat = Double.NaN, prevLon = Double.NaN, heading = Double.NaN, freeSpeed;
+    private double spLat = Double.NaN, spLon = Double.NaN; private long spAt;
+    private int fLimSeen, fLimN, fLimSaid, fOver;
+    private long fLimAt = Long.MIN_VALUE / 4, lastBumpAt = Long.MIN_VALUE / 4;
+    private android.os.PowerManager.WakeLock wake;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object lock = new Object();
@@ -124,6 +147,28 @@ public class KnNav extends Plugin {
         call.resolve();
     }
 
+    /**
+     * v73: watch({ plan: JSON text }) : free driving. { on, voice, points: [{id, lat, lng, keys, text, chime, limit, bump}],
+     * said: [ids already warned about], clips: {…} (only when they change), ways: [[[lat, lng, lat, lng…], fwd, bwd, limit]],
+     * tol, warn, announce, speedingText, limitSaid }. Parts left out stay as they were.
+     */
+    @PluginMethod
+    public void watch(PluginCall call) {
+        String text = call.getString("plan", "");
+        try {
+            JSONObject p = new JSONObject(text);
+            synchronized (lock) { loadWatch(p, getContext().getFilesDir()); }
+            main.post(this::updateListening);
+            JSObject r = new JSObject();
+            r.put("armed", watchOn);
+            r.put("points", spots.size());
+            r.put("limits", true);
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("bad watch");
+        }
+    }
+
     /** spoken() : { ids: [...], along } — what was said here since the last ask (the page marks them as said). */
     @PluginMethod
     public void spoken(PluginCall call) {
@@ -136,6 +181,8 @@ public class KnNav extends Plugin {
             r.put("limitSaid", limSaid);
             r.put("armed", armed);
             r.put("route", routeId);
+            r.put("freeLimitSaid", fLimSaid);
+            r.put("watching", watchOn);
         }
         r.put("ids", a);
         call.resolve(r);
@@ -148,7 +195,7 @@ public class KnNav extends Plugin {
     protected void handleOnStart() { visible = true; updateListening(); super.handleOnStart(); }
 
     @Override
-    protected void handleOnDestroy() { visible = true; armed = false; updateListening(); super.handleOnDestroy(); }
+    protected void handleOnDestroy() { visible = true; armed = false; watchOn = false; updateListening(); super.handleOnDestroy(); }
 
     /* ---------------- the plan ---------------- */
 
@@ -230,6 +277,97 @@ public class KnNav extends Plugin {
         armed = p.optBoolean("on", true) && lat.length >= 2;
     }
 
+    /** v73: the free-driving list from the page (see watch()). */
+    void loadWatch(JSONObject p, File filesDir) throws Exception {
+        watchVoice = p.optString("voice", watchVoice).replaceAll("[^a-z]", "");
+        if (watchVoice.isEmpty()) watchVoice = "auto";
+        if (p.has("clips")) readClips(p.getJSONObject("clips"), new File(filesDir, "kn-watch"), wclips, true);
+        if (p.has("points")) {
+            JSONArray a = p.getJSONArray("points");
+            List<Spot> list = new ArrayList<>();
+            Set<String> ids = new HashSet<>();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Spot x = new Spot();
+                x.id = o.getString("id");
+                x.lat = o.getDouble("lat"); x.lon = o.getDouble("lng");
+                if (Double.isNaN(x.lat) || Double.isNaN(x.lon) || !ids.add(x.id)) continue;
+                JSONArray k = o.optJSONArray("keys");
+                x.keys = new String[k == null ? 0 : k.length()];
+                for (int j = 0; j < x.keys.length; j++) x.keys[j] = k.getString(j);
+                x.text = o.optString("text", "");
+                x.chime = o.optString("chime", "");
+                x.limit = o.optInt("limit", 0);
+                x.bump = o.optBoolean("bump", false);
+                list.add(x);
+            }
+            spots.clear(); spots.addAll(list);
+            tracks.keySet().retainAll(ids);
+        }
+        JSONArray sd = p.optJSONArray("said");
+        for (int i = 0; sd != null && i < sd.length(); i++) {
+            String id = sd.getString(i);
+            boolean sp = id.endsWith("#s");
+            if (sp) id = id.substring(0, id.length() - 2);
+            Track t = tracks.get(id);
+            if (t == null) { t = new Track(); tracks.put(id, t); }
+            if (sp) t.alertedSpeed = true; else t.alerted = true;
+        }
+        if (p.has("ways")) {
+            JSONArray wa = p.getJSONArray("ways");
+            List<Way> list = new ArrayList<>();
+            for (int i = 0; i < wa.length(); i++) {
+                JSONArray q = wa.getJSONArray(i);
+                JSONArray c = q.getJSONArray(0);
+                int n = c.length() / 2;
+                if (n < 2) continue;
+                Way w = new Way();
+                w.la = new double[n]; w.lo = new double[n];
+                w.s = 90; w.n = -90; w.w = 180; w.e = -180;
+                for (int j = 0; j < n; j++) {
+                    w.la[j] = c.getDouble(2 * j); w.lo[j] = c.getDouble(2 * j + 1);
+                    w.s = Math.min(w.s, w.la[j]); w.n = Math.max(w.n, w.la[j]); w.w = Math.min(w.w, w.lo[j]); w.e = Math.max(w.e, w.lo[j]);
+                }
+                w.s -= 0.0003; w.n += 0.0003; w.w -= 0.0004; w.e += 0.0004;
+                w.fwd = q.optInt(1, 0); w.bwd = q.optInt(2, 0); w.lim = q.optInt(3, 0);
+                list.add(w);
+            }
+            ways = list;
+        }
+        if (p.has("tol")) tol = p.optDouble("tol", 5);
+        if (p.has("warn")) warnOn = p.optBoolean("warn", true);
+        if (p.has("announce")) announceOn = p.optBoolean("announce", true);
+        if (p.has("speedingText")) speedingText = p.optString("speedingText", "");
+        if (p.has("limitSaid")) fLimSaid = p.optInt("limitSaid", fLimSaid);
+        watchOn = p.optBoolean("on", true);
+        if (!watchOn) { spots.clear(); tracks.clear(); }
+    }
+
+    /** The sound files handed over as data (written to dir) or as https addresses. */
+    private static void readClips(JSONObject cl, File dir, Map<String, String> into, boolean fresh) throws Exception {
+        if (fresh || !dir.exists()) {
+            File[] old = dir.listFiles();
+            if (old != null) for (File f : old) f.delete();
+            into.clear();
+        }
+        dir.mkdirs();
+        JSONArray names = cl.names();
+        for (int i = 0; names != null && i < names.length(); i++) {
+            String k = names.getString(i);
+            JSONObject o = cl.getJSONObject(k);
+            if (o.has("b64")) {
+                String ext = o.optString("ext", "mp3").replaceAll("[^a-z0-9]", "");
+                if (ext.isEmpty() || ext.length() > 5) ext = "mp3";
+                File f = new File(dir, "c" + Integer.toHexString(k.hashCode()) + "_" + i + "." + ext);
+                try (FileOutputStream out = new FileOutputStream(f)) { out.write(Base64.decode(o.getString("b64"), Base64.DEFAULT)); }
+                into.put(k, f.getAbsolutePath());
+            } else if (o.has("url")) {
+                String u = o.getString("url");
+                if (u.startsWith("https://")) into.put(k, u);
+            }
+        }
+    }
+
     private static Prompt prompt(JSONObject o, boolean hazard) throws Exception {
         Prompt x = new Prompt();
         x.id = o.getString("id");
@@ -257,7 +395,8 @@ public class KnNav extends Plugin {
     /* ---------------- GPS ---------------- */
 
     private void updateListening() {
-        boolean want = armed && !visible;
+        boolean want = (armed || watchOn) && !visible;
+        if (!want) releaseWake();
         if (want == listening) return;
         try {
             if (lm == null) lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
@@ -279,8 +418,151 @@ public class KnNav extends Plugin {
         if (l.hasAccuracy() && l.getAccuracy() > 80) return; // a very rough fix would throw us off the route
         lastFixAt = System.currentTimeMillis();
         List<Prompt> out;
-        synchronized (lock) { out = step(l.getLatitude(), l.getLongitude(), l.hasSpeed() ? l.getSpeed() : -1); }
+        double sp = l.hasSpeed() ? l.getSpeed() : -1;
+        synchronized (lock) {
+            if (armed) out = step(l.getLatitude(), l.getLongitude(), sp);
+            else if (watchOn) out = freeStep(l.getLatitude(), l.getLongitude(), sp, l.hasBearing() ? l.getBearing() : Double.NaN, now());
+            else out = new ArrayList<>();
+        }
+        // v73: while the car moves, keep the phone awake between fixes (for 3 minutes after the last moving fix)
+        if (sp >= 2 || speedMps >= 2 || freeSpeed >= 2) holdWake();
         for (Prompt p : out) say(p);
+    }
+
+    private void holdWake() {
+        try {
+            if (wake == null) {
+                android.os.PowerManager pm = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+                wake = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "KurdNakhsha:alerts");
+                wake.setReferenceCounted(false);
+            }
+            wake.acquire(3 * 60 * 1000L);
+        } catch (Exception ignored) { }
+    }
+
+    private void releaseWake() {
+        try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) { }
+    }
+
+    /* ---------------- v73: free driving (no route) ---------------- */
+
+    /** The same rules as the page's own warnings without a route (main.jsx, "proximity alerts"). */
+    List<Prompt> freeStep(double la, double lo, double speed, double gpsBearing, long now) {
+        List<Prompt> due = new ArrayList<>();
+        // speed: from the GPS, or worked out from the last fixes (some phones never give it)
+        if (speed < 0 || Double.isNaN(speed)) {
+            if (!Double.isNaN(spLat) && now - spAt >= 900) {
+                double v = dist(spLat, spLon, la, lo) / ((now - spAt) / 1000.0);
+                freeSpeed = v < 0.7 ? 0 : freeSpeed > 0 ? freeSpeed * 0.5 + v * 0.5 : v;
+                spLat = la; spLon = lo; spAt = now;
+            } else if (Double.isNaN(spLat)) { spLat = la; spLon = lo; spAt = now; freeSpeed = 0; }
+        } else freeSpeed = speed;
+        double h = freeSpeed > 0.8 && !Double.isNaN(gpsBearing) ? gpsBearing : Double.NaN;
+        if (Double.isNaN(h) && !Double.isNaN(prevLat) && dist(prevLat, prevLon, la, lo) > 4) h = bearing(prevLat, prevLon, la, lo);
+        if (!Double.isNaN(h)) heading = h;
+        if (Double.isNaN(prevLat) || dist(prevLat, prevLon, la, lo) > 1.5) { prevLat = la; prevLon = lo; }
+        double kmh = Math.round(freeSpeed * 3.6);
+        boolean moving = kmh >= 8;
+        double alertDist = Math.max(300, Math.min(700, (kmh / 3.6) * 16));
+        double hd = Double.isNaN(heading) ? 0 : heading;
+        double kx = Math.cos(Math.toRadians(la)) * 111320.0;
+        for (Spot s : spots) {
+            // quick box first: nothing farther than about 1.3 km is looked at closely
+            if (Math.abs(s.lat - la) * 110540.0 > 1300 || Math.abs(s.lon - lo) * kx > 1300) { tracks.remove(s.id); continue; }
+            double d = dist(la, lo, s.lat, s.lon);
+            if (d > 1200) { tracks.remove(s.id); continue; }
+            Track tr = tracks.get(s.id);
+            if (tr == null) { tr = new Track(); tracks.put(s.id, tr); }
+            double last = tr.last;
+            tr.last = d;
+            if (d < tr.min) tr.min = d;
+            if (!tr.passed && tr.min < 80 && d > tr.min + 30) tr.passed = true; // came close, now moving away
+            if (tr.passed || !moving) continue;
+            double diff = Math.abs(((bearing(la, lo, s.lat, s.lon) - hd + 540) % 360) - 180);
+            double along = d * Math.cos(Math.toRadians(diff));
+            double cross = Math.abs(d * Math.sin(Math.toRadians(diff)));
+            double ahead = -1;
+            if (diff > 110 && d < 150 && kmh >= 15) tr.passed = true; // it is behind the car
+            else if (diff < 40 && along > 10 && cross < Math.max(60, along * 0.4) && (Double.isNaN(last) || d < last + 3)) ahead = d;
+            else if (diff < 65 && d < 300 && along > 10 && cross < 40 && !Double.isNaN(last) && d < last - 1) ahead = d; // on a bend
+            if (ahead < 0 || ahead > alertDist) continue;
+            if (!tr.alerted) {
+                tr.alerted = true;
+                said.add("h:" + s.id);
+                boolean quiet = false;
+                if (s.bump) { quiet = now - lastBumpAt < 15000; lastBumpAt = now; } // several bumps in a row: one bell
+                if (!quiet) {
+                    Prompt p = new Prompt(); p.id = "h:" + s.id; p.hazard = true; p.free = true; p.spot = s.id;
+                    p.keys = s.keys; p.text = s.text; p.chime = s.chime; p.limit = s.limit;
+                    due.add(p);
+                }
+            }
+            if (s.limit > 0 && kmh > s.limit + 5 && !tr.alertedSpeed && warnOn) {
+                tr.alertedSpeed = true;
+                said.add("h:" + s.id + "s");
+                Prompt p = new Prompt(); p.id = "speeding"; p.speed = true; p.free = true; p.spot = s.id;
+                p.text = wclips.containsKey("speeding") ? "" : speedingText;
+                p.keys = new String[] { "speeding" }; p.chime = "camera";
+                due.add(p);
+            }
+        }
+        freeLimits(due, la, lo, kmh, hd, now);
+        return due;
+    }
+
+    /** v73: the speed limit of the road the car is on (roads the page had fetched), said and warned as the page does. */
+    void freeLimits(List<Prompt> due, double la, double lo, double kmh, double hd, long now) {
+        int lim = roadLimit(la, lo, kmh, hd);
+        if (lim <= 0 || kmh <= 0) fOver = 0; else if (kmh > lim + tol) fOver++; else fOver = 0;
+        if (fOver >= 3 && warnOn && now - lastWarnAt > 45000) {
+            lastWarnAt = now;
+            Prompt p = new Prompt(); p.id = "speeding"; p.speed = true; p.free = true;
+            p.text = wclips.containsKey("speeding") ? "" : speedingText;
+            p.keys = new String[] { "speeding" }; p.chime = "default";
+            due.add(p);
+        }
+        if (kmh < 20) { fLimSeen = 0; fLimN = 0; if (kmh < 5) fLimSaid = 0; return; }
+        if (lim <= 0) return;
+        if (lim == fLimSeen) fLimN++; else { fLimSeen = lim; fLimN = 1; }
+        if (fLimN != 2 || fLimSaid == lim || now - fLimAt < 15000) return;
+        fLimSaid = lim; fLimAt = now;
+        if (!announceOn) return;
+        Prompt p = new Prompt(); p.id = "limit:" + lim; p.speed = true; p.free = true; p.text = "";
+        boolean rec = wclips.containsKey("limit_" + lim);
+        p.keys = rec ? new String[] { "limit_" + lim } : new String[0]; p.chime = rec ? "" : "default";
+        due.add(p);
+    }
+
+    int roadLimit(double la, double lo, double kmh, double hd) {
+        double best = Double.MAX_VALUE; int lim = 0;
+        for (Way w : ways) {
+            if (la < w.s || la > w.n || lo < w.w || lo > w.e) continue;
+            double kx = Math.cos(Math.toRadians(la)) * 111320.0, ky = 110540.0;
+            double bd = Double.MAX_VALUE; int bi = 0;
+            for (int i = 0; i < w.la.length - 1; i++) {
+                double ax = (w.lo[i] - lo) * kx, ay = (w.la[i] - la) * ky;
+                double bx = (w.lo[i + 1] - lo) * kx, by = (w.la[i + 1] - la) * ky;
+                double dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+                double t = len2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+                double px = ax + dx * t, py = ay + dy * t;
+                double dd = Math.sqrt(px * px + py * py);
+                if (dd < bd) { bd = dd; bi = i; }
+            }
+            if (bd > 22) continue;
+            double segB = bearing(w.la[bi], w.lo[bi], w.la[bi + 1], w.lo[bi + 1]);
+            double diff = Math.abs(((segB - hd + 540) % 360) - 180);
+            boolean parallel = diff < 35 || diff > 145;
+            double score = bd + (parallel || kmh < 8 ? 0 : 15); // a crossing road is less likely than the one I drive on
+            int l = kmh >= 8 ? ((diff < 90 ? w.fwd : w.bwd) > 0 ? (diff < 90 ? w.fwd : w.bwd) : w.lim) : w.lim;
+            if (score < best) { best = score; lim = l; }
+        }
+        return lim;
+    }
+
+    static double bearing(double la1, double lo1, double la2, double lo2) {
+        double p1 = Math.toRadians(la1), p2 = Math.toRadians(la2), dl = Math.toRadians(lo2 - lo1);
+        double y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+        return (Math.toDegrees(Math.atan2(y, x)) + 360) % 360;
     }
 
     /* ---------------- where we are on the route, and what to say ---------------- */
@@ -416,6 +698,7 @@ public class KnNav extends Plugin {
     /** The sound files / words for one prompt: the bell, then the recorded clips, or Android's voice. */
     List<Object[]> items(Prompt p) {
         List<Object[]> list = new ArrayList<>();
+        Map<String, String> clips = p.free ? wclips : this.clips;
         if (!p.chime.isEmpty()) {
             String c = clips.get("chime:" + p.chime);
             if (c == null) c = clips.get("chime:default");
@@ -443,12 +726,13 @@ public class KnNav extends Plugin {
         if (audio == null) { queue.clear(); return; }
         Prompt p = queue.remove(0);
         // a camera that is already behind us while we waited: skip it
-        if (p.hazard) { synchronized (lock) { if (p.at - along < -15) { next(); return; } } }
+        if (p.hazard && !p.free) { synchronized (lock) { if (p.at - along < -15) { next(); return; } } }
+        if (p.free && p.spot != null) { synchronized (lock) { Track t = tracks.get(p.spot); if (t == null || t.passed) { next(); return; } } }
         List<Object[]> list;
         synchronized (lock) { list = items(p); }
         if (list.isEmpty()) { next(); return; }
         playing = true;
-        audio.playNative(list, voiceRoute, () -> main.post(() -> { playing = false; next(); }));
+        audio.playNative(list, p.free ? watchVoice : voiceRoute, () -> main.post(() -> { playing = false; next(); }));
     }
 
     private KnAudio audio() {

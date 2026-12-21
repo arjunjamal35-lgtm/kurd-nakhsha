@@ -125,6 +125,22 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Throwable ignored) { }
     }
+
+    // v73: when the screen is locked or another app is opened, keep the map page's timers running, so its own
+    // work (new reports, speed limits) goes on. The warnings themselves are spoken by KnNav either way.
+    @Override
+    public void onPause() { super.onPause(); keepPage(); }
+
+    @Override
+    public void onStop() { super.onStop(); keepPage(); }
+
+    private void keepPage() {
+        try {
+            WebView w = getBridge().getWebView();
+            w.onResume();
+            w.resumeTimers();
+        } catch (Throwable ignored) { }
+    }
 }
 `);
 console.log('added KnAudio + KnOffline + KnNav plugins', existsSync(`${javaDir}/KnAudio.java`), existsSync(`${javaDir}/KnOffline.java`), existsSync(`${javaDir}/KnNav.java`));

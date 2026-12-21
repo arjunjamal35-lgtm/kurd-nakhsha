@@ -69,7 +69,7 @@
   </div>
 
   <div class="steps" style="margin-top:22px;background:rgba(26,140,255,.1);border-color:rgba(26,140,255,.4)">
-    <b id="newsHead">✨ نوێ لە وەشانی 1.11:</b>
+    <b id="newsHead">✨ نوێ لە وەشانی 1.12:</b>
     <ul id="newsList" style="margin:8px 0 0;padding-inline-start:20px">
       <li>🔒 بە شاشەی قوفڵکراویش ڕێنمایی، سنووری خێرایی و «خێراییت زۆرە» دەڵێت <small style="color:#9fb3d1">(ئەندرۆید)</small></li>
       <li>🏙️ 3D: نەخشەی لار و بینای سێ ڕەهەندی، بێ وەستان بە ڕێگای درێژیشەوە</li>
@@ -134,7 +134,7 @@
   Promise.all([getJson('/apk.json'), getJson('/version.json'), getJson('/news.json')]).then(function (x) {
     var a = x[0] || {}, v = x[1] || {}, n = x[2] || {};
     var app = String(a.version || '').replace(/[^0-9.]/g, ''), web = String(v.v || '').replace(/[^0-9]/g, '');
-    var head = '✨ نوێ لە وەشانی ' + (app || '1.11') + (web ? ' · وێب ' + web : '') + ':';
+    var head = '✨ نوێ لە وەشانی ' + (app || '1.12') + (web ? ' · وێب ' + web : '') + ':';
     document.getElementById('newsHead').textContent = head;
     if (!Array.isArray(n.items) || !n.items.length) return;
     var ul = document.getElementById('newsList');
