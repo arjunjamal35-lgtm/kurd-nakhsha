@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '80'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '81'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 17; // v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -965,7 +965,8 @@ function App() {
     const root = rootRef.current; if (!root) return;
     const panel = root.querySelector('.kw-sheet, .kw-navbar');
     const apply = () => {
-      const desktop = window.innerWidth >= 900;
+      // v81: phones held sideways also have the panel at the side (style.css), so it does not push the map or the buttons up
+      const desktop = window.innerWidth >= 900 || !!window.matchMedia?.('(orientation: landscape) and (max-height: 520px)').matches;
       const h = panel && !desktop ? panel.getBoundingClientRect().height : 0;
       setPanelH(h);
       root.style.setProperty('--fab-bottom', `${desktop ? 24 : Math.round(h + 16)}px`);
@@ -1019,13 +1020,22 @@ function App() {
 
   /* ----- create the map once ----- */
   const handlersRef = useRef({});
+  // v81: a phone, tablet or browser that cannot draw the map (WebGL off or not there: some old Android tablets,
+  // a browser with hardware acceleration turned off) used to stop the whole app with an error screen. Now only the
+  // map is missing, with a note and a retry button; search, reports and the menu keep working.
+  const [mapFail, setMapFail] = useState(false);
   useEffect(() => {
-    M.current = createMap(mapEl.current, DEFAULT_CENTER, {
-      onUserMove: () => handlersRef.current.onUserMove?.(),
-      onLongPress: (p) => handlersRef.current.onLongPress?.(p),
-      onRouteClick: (i) => handlersRef.current.onRouteClick?.(i),
-      onViewMove: (c) => handlersRef.current.onViewMove?.(c), // v43: was missing, so markers only showed near the GPS point
-    });
+    try {
+      M.current = createMap(mapEl.current, DEFAULT_CENTER, {
+        onUserMove: () => handlersRef.current.onUserMove?.(),
+        onLongPress: (p) => handlersRef.current.onLongPress?.(p),
+        onRouteClick: (i) => handlersRef.current.onRouteClick?.(i),
+        onViewMove: (c) => handlersRef.current.onViewMove?.(c), // v43: was missing, so markers only showed near the GPS point
+      });
+    } catch (e) {
+      console.warn('map could not start', e);
+      M.current = null; setMapFail(true);
+    }
     return () => { M.current?.destroy(); M.current = null; };
   }, []);
 
@@ -2555,6 +2565,13 @@ function App() {
   return (
     <div ref={rootRef} className={`kw ${dark ? 'dark' : ''} sheet-${sheet}`}>
       <div ref={mapEl} className="kw-map" />
+      {mapFail && (
+        <div className="kw-map-fail">
+          <b>نەخشەکە لەم ئامێرەدا دەست پێنەکرد</b>
+          <span>ئەم مۆبایل یان وێبگەڕە ڕێگە بە کێشانی نەخشە (WebGL) نادات. وێبگەڕەکە نوێ بکەرەوە، یان لە ڕێکخستنەکانیدا «Hardware acceleration» چالاک بکە.</span>
+          <button onClick={() => location.reload()}>دووبارە هەوڵ بدەرەوە</button>
+        </div>
+      )}
 
       {(sheet === 'place' || sheet === 'routes') && <button className="kw-round kw-menu-btn" onClick={openMenu} aria-label="مێنیو"><Menu size={24} /></button>}
       {sheet === 'home' && (

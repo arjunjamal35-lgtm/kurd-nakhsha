@@ -710,3 +710,40 @@ input { -webkit-user-select: text; user-select: text; }
 /* v63: four sound choices */
 .kw-seg-4 { flex: 1 1 100%; } .kw-seg-4 button { flex: 1; padding: 7px 4px; white-space: nowrap; }
 .kw-snd-both { color: #22c55e !important; } .kw-snd-pair { display: inline-flex; align-items: flex-end; gap: 1px; }
+
+/* ---------- v81: every phone, tablet and the Android app ---------- */
+/* the map could not start (no WebGL): a note in the middle of the map area, the rest of the app still works */
+.kw-map-fail { position: absolute; z-index: 5; top: 50%; left: 50%; transform: translate(-50%, -60%); width: min(340px, calc(100% - 40px)); display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px; border-radius: 20px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); text-align: center; }
+.kw-map-fail span { font-size: 13px; line-height: 1.8; color: var(--muted); font-weight: 500; }
+.kw-map-fail button { padding: 10px 18px; border-radius: 14px; background: var(--blue); color: #fff; font-weight: 700; }
+/* sheet heights follow the part of the screen you can see (Safari's bars, Android's keyboard), not the whole screen */
+.kw-sheet { max-height: 72vh; max-height: 72dvh; }
+@media (max-height: 640px) { .kw-sheet { max-height: 64vh; max-height: 64dvh; } }
+@supports (height: 100dvh) { .sheet-routes .kw-sheet { max-height: min(62dvh, calc(100dvh - 250px - var(--safe-t))); } }
+/* the menu and the search screen stay clear of the notch / camera when the phone is held sideways, and of the
+   bar at the bottom of the iPhone */
+.kw-drawer { padding-right: max(16px, env(safe-area-inset-right)); }
+.kw-full-head { padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+.kw-full-body { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.kw-style-pop { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.kw-pick-top { left: max(14px, env(safe-area-inset-left)); right: max(14px, env(safe-area-inset-right)); }
+/* tablets held sideways, computers, and big phones held sideways (900 px and wider) */
+@media (min-width: 900px) {
+  .kw-sheet, .kw-navbar { max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); }
+  .kw-topbar { left: max(16px, env(safe-area-inset-left)); }
+  .kw-menu-btn { left: max(16px, env(safe-area-inset-left)); }
+  .kw-navtop { right: max(16px, env(safe-area-inset-right)); }
+  .kw-pick-top { left: auto; right: max(16px, env(safe-area-inset-right)); }
+}
+/* phones held sideways: the panel is on the side, so the top bar stops before it instead of running under it */
+@media (orientation: landscape) and (max-height: 520px) {
+  .kw-topbar { width: auto; top: calc(8px + var(--safe-t)); left: max(12px, env(safe-area-inset-left)); right: calc(min(380px, 48vw) + 20px + env(safe-area-inset-right)); }
+  .kw-sheet, .kw-navbar { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); }
+  .sheet-home .kw-sheet { top: auto; bottom: 8px; }
+  .sheet-routes .kw-sheet { max-height: calc(100dvh - 16px); }
+  .kw-navtop { width: auto; left: max(10px, env(safe-area-inset-left)); right: calc(min(380px, 48vw) + 20px + env(safe-area-inset-right)); top: calc(8px + var(--safe-t)); }
+  .kw-near.in-nav { top: calc(12px + var(--safe-t)); left: auto; right: calc(min(380px, 48vw) / 2 + 10px + env(safe-area-inset-right)); transform: translateX(50%); }
+  .kw-style-bg { align-items: center; }
+  .kw-style-pop { border-radius: 22px; max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .kw-pick-top { left: max(14px, env(safe-area-inset-left)); right: calc(min(380px, 48vw) + 20px + env(safe-area-inset-right)); width: auto; }
+}

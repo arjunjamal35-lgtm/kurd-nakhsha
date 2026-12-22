@@ -425,7 +425,13 @@ export function createMap(container, center, handlers) {
       const H = window.innerHeight, sheet = !desktop && document.querySelector('.kw-sheet');
       const sh = sheet ? sheet.offsetHeight : 0; // its height, not its place: it is still sliding up now
       const below = sh > 0 && sh < H ? sh + 24 : Math.round(H * 0.46);
-      const pad = { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 };
+      let pad = { top: 110, bottom: desktop ? 60 : Math.min(below, H - 110 - 160), left: desktop ? 60 : 40, right: desktop ? 460 : 40 };
+      // v81: a phone held sideways has the routes card at the right side, not at the bottom: keep the route left of it
+      if (!desktop && window.matchMedia?.('(orientation: landscape) and (max-height: 520px)').matches) {
+        const cw = sheet ? sheet.offsetWidth : 0;
+        const W = window.innerWidth;
+        pad = { top: 30, bottom: 30, left: 30, right: Math.min((cw > 0 && cw < W ? cw : Math.round(W * 0.48)) + 30, W - 30 - 160) };
+      }
       const cam = map.cameraForBounds([[w, s], [e, n]], { padding: pad, bearing: 0, maxZoom: 17 });
       if (!cam) return;
       // v66: the padding stays on the map (not only for this move), so a later tilt (3D) turns around the middle
