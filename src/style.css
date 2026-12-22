@@ -336,6 +336,10 @@ small { font-weight: 500; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body, #root, .kw { height: 100%; height: 100dvh; }
 button, a, .kw-row, .kw-grab-btn { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+/* v80: on iPhone the home-screen app can be given a window a little shorter than the screen (an iOS fault the page
+   cannot draw into). The strip under it now has the map's own colour instead of a different grey. */
+html, body, #root { background: #eef0f2; }
+:root[data-theme='dark'], :root[data-theme='dark'] body, :root[data-theme='dark'] #root { background: #1b2433; }
 .kw-map, .kw-map * { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 input { -webkit-user-select: text; user-select: text; }
 /* side safe areas (iPhone held sideways, punch-hole phones) */

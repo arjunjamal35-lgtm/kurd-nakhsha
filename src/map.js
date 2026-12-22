@@ -232,6 +232,42 @@ export function createMap(container, center, handlers) {
   const onOnline = () => whenReady(relief);
   if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
 
+  // v80: keep the drawing the same size as the map box. MapLibre skips the first size report of its own watcher,
+  // so when the box changed size between the map's start and that first report (seen on iPhone: the home-screen app
+  // starts in a small window and then grows), the map stayed small: a strip at the top, the rest plain grey, until
+  // the next size change. Here every size change, return to the app and turn of the phone is checked, and the map is
+  // resized only when the drawing and the box really differ.
+  const fitBox = () => {
+    if (map._removed) return;
+    const box = map.getContainer(), cv = map.getCanvas();
+    const w = box.clientWidth, h = box.clientHeight;
+    if (!w || !h) return; // hidden for now
+    if (Math.abs(cv.clientWidth - w) > 1 || Math.abs(cv.clientHeight - h) > 1) map.resize();
+  };
+  let fitFrame = 0;
+  const fitSoon = () => { if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fitBox(); }); };
+  const fitTimers = [0, 150, 500, 1200, 3000].map((ms) => setTimeout(fitBox, ms));
+  const fitTick = setInterval(() => { if (!document.hidden) fitBox(); }, 2000);
+  let fitRo = null;
+  if (typeof ResizeObserver !== 'undefined') { fitRo = new ResizeObserver(fitSoon); fitRo.observe(map.getContainer()); }
+  const onVisible = () => { if (!document.hidden) { fitSoon(); setTimeout(fitBox, 400); } };
+  const onTurn = () => { fitSoon(); setTimeout(fitBox, 300); setTimeout(fitBox, 900); };
+  window.addEventListener('resize', fitSoon);
+  window.addEventListener('orientationchange', onTurn);
+  window.addEventListener('pageshow', onVisible);
+  document.addEventListener('visibilitychange', onVisible);
+  window.visualViewport?.addEventListener('resize', fitSoon);
+  map.on('load', fitBox);
+  map.on('idle', fitBox);
+  const stopFit = () => {
+    fitTimers.forEach(clearTimeout); clearInterval(fitTick); cancelAnimationFrame(fitFrame); fitRo?.disconnect();
+    window.removeEventListener('resize', fitSoon);
+    window.removeEventListener('orientationchange', onTurn);
+    window.removeEventListener('pageshow', onVisible);
+    document.removeEventListener('visibilitychange', onVisible);
+    window.visualViewport?.removeEventListener('resize', fitSoon);
+  };
+
   // long-press (touch) or right-click drops a pin
   let pressTimer = null;
   const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
@@ -542,6 +578,6 @@ export function createMap(container, center, handlers) {
       }
       return [...keys].slice(0, ROUTE_TILE_MAX).map((k) => { const [z, x, y] = k.split('/'); return tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
     },
-    destroy() { if (typeof window !== 'undefined') window.removeEventListener('online', onOnline); map.remove(); },
+    destroy() { if (typeof window !== 'undefined') window.removeEventListener('online', onOnline); stopFit(); map.remove(); },
   };
 }
