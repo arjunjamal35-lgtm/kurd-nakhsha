@@ -9,8 +9,8 @@ const pct = (a, b) => `${Math.min(100, Math.floor(((a || 0) / Math.max(1, b || 1
 const ERR = {
   space: 'شوێنی بەتاڵ لەسەر مۆبایلەکە بەس نییە',
   net: 'ئینتەرنێت پچڕا — دواتر بەردەوام بە',
-  checksum: 'فایلەکە بە تەواوی نەگەیشت — دووبارە دابیبەزێنەوە',
-  size: 'فایلەکە بە تەواوی نەگەیشت — دووبارە دابیبەزێنەوە',
+  checksum: 'فایلەکە بە تەواوی نەگەیشت — دووبارە دایبەزێنەوە',
+  size: 'فایلەکە بە تەواوی نەگەیشت — دووبارە دایبەزێنەوە',
 };
 
 export default function OfflineMap({ native, flash, nav, onOldApp }) {
@@ -79,10 +79,11 @@ export default function OfflineMap({ native, flash, nav, onOldApp }) {
           {state === 'downloading' && <div className="kw-offmap-bar"><i style={{ width: `${Math.min(100, Math.floor(((st.done || 0) / Math.max(1, st.total || 1)) * 100))}%` }} /></div>}
           {!ready && state === 'none' && (
             info == null ? <p>…</p>
-              : info.notReady || info.failed ? <p>فایلی نەخشەکە هێشتا لەسەر سێرڤەر ئامادە نییە.</p>
+              : info.failed ? <p>زانیاری نەخشەکە نەهات — ئینتەرنێت بپشکنە و ئەم بەشە دووبارە بکەرەوە.</p>
+              : info.notReady ? <p>فایلی نەخشەکە هێشتا لەسەر سێرڤەر ئامادە نییە.</p>
                 : <p>هەموو عێراق تا ئاستی کۆڵان ({what})، {mb(oldApp ? info.mapSize || info.size : info.size)}. یەک جار دادەبەزێت و پاشان بێ ئینتەرنێت کار دەکات.{st?.metered ? ' بە Wi‑Fi باشترە.' : ''}</p>
           )}
-          {ready && <p>کاتێک ئینتەرنێت نییە، نەخشەکە لەم فایلەوە دەخوێنرێتەوە{has.roads && st.routing ? '، ڕێگا و ڕێنمایی لەسەر مۆبایلەکە حیساب دەکرێت' : ''}{has.places ? ' و گەڕان بە ناوی شوێنەکان کار دەکات' : ''}. وێنەی مانگی دەستکرد ئینتەرنێتی دەوێت.</p>}
+          {ready && <p>کاتێک ئینتەرنێت نییە، نەخشەکە لەم فایلەوە دەخوێنرێتەوە{has.roads && st.routing ? '، ڕێگا و ڕێنمایی لەسەر مۆبایلەکە حیساب دەکرێت' : ''}{has.places ? ' و گەڕان بە ناوی شوێنەکان کار دەکات' : ''}. ساتەلایت ئینتەرنێتی دەوێت.</p>}
           {ready && has.roads && !st.routing && <p>ڕێنمایی بێ ئینتەرنێت لەم مۆبایلە کار ناکات (ئەندرۆید ٧ یان نوێتر پێویستە). نەخشە و گەڕان کار دەکەن.</p>}
           {oldApp && info?.files?.length > 1 && <button className="kw-offline-btn" onClick={onOldApp}>ڕێنمایی و گەڕان بێ ئینتەرنێت: ئەپی نوێ دابەزێنە</button>}
           {ready && !USED_AT_START && <button className="kw-offline-btn" onClick={() => location.reload()}>دەستپێکردنی نەخشەی سەر مۆبایل</button>}

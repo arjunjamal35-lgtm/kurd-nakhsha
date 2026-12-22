@@ -28,7 +28,7 @@ import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.14'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.15'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -53,10 +53,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '78'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '79'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 16; // v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 17; // v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -1193,7 +1193,7 @@ function App() {
           : r.type === 'camera'
           ? `<div class="kw-cam2"><div class="kw-cam2-pin"></div>${CAM_SVG}${r.limit ? `<span class="kw-cam2-lim">${esc(r.limit)}</span>` : ''}</div>`
           : `<div class="kw-report ${r.type === 'bump' ? 'kw-bump' : ''} ${r.type === 'checkpoint' ? 'kw-fill' : ''}" style="--c:${t?.color || '#f59e0b'}">${r.type === 'crash' ? crashSvg('#ef4444', '#fff', 32) : t?.glyph || '⚠️'}</div>`,
-        popup: `<div class="kw-pop"><b>${t?.label || ''}${r.limit ? ` · ${esc(r.limit)} km/h` : ''}</b>${r.sub ? `<span>${esc(r.sub)}</span>` : ''}<small>${r.source === 'cloud' ? `${mins < 1 ? 'ئێستا' : mins < 120 ? `${mins} خولەک لەمەوبەر` : 'هاوبەش'} · 👍 ${esc(r.up)} · 👎 ${esc(r.down)}` : r.source === 'outbox' ? 'لەسەر مۆبایلەکەتە، کاتێک ئینتەرنێت گەڕایەوە دەنێردرێت' : r.source === 'osm' ? 'لە OpenStreetMap' : r.shipped ? 'هەمیشەیی' : PERMANENT.includes(r.type) ? 'دانراوە لەلایەن تۆوە' : mins < 1 ? 'ئێستا' : `${mins} خولەک لەمەوبەر`}${r.up ? ` · 👍 ${esc(r.up)}` : ''}</small>${waitHtml}<div class="kw-pop-actions">${!isAdmin && ((r.source === 'cloud' && isMine(r.fid)) || r.source === 'outbox') ? `<button class="kw-pop-del" data-act="mine" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}${isAdmin ? `${r.type === 'camera' ? `<button class="kw-pop-edit" data-act="limit" data-id="${esc(r.id)}" data-type="camera">✏️ گۆڕینی سنووری خێرایی</button>` : ''}<button class="kw-pop-del" data-act="del" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}<button data-act="up" data-id="${esc(r.id)}" data-type="${esc(r.type)}">هێشتا هەیە</button><button data-act="gone" data-id="${esc(r.id)}" data-type="${esc(r.type)}">${PERMANENT.includes(r.type) ? 'لای من بیشارەوە' : 'نەماوە'}</button></div></div>`,
+        popup: `<div class="kw-pop"><b>${t?.label || ''}${r.limit ? ` · ${esc(r.limit)} km/h` : ''}</b>${r.sub ? `<span>${esc(r.sub)}</span>` : ''}<small>${r.source === 'cloud' ? `${mins < 1 ? 'ئێستا' : mins < 120 ? `${mins} خولەک لەمەوبەر` : 'هاوبەش'} · 👍 ${esc(r.up)} · 👎 ${esc(r.down)}` : r.source === 'outbox' ? 'لەسەر مۆبایلەکەتە، کاتێک ئینتەرنێت گەڕایەوە دەنێردرێت' : r.source === 'osm' ? 'لە OpenStreetMap' : r.shipped ? 'هەمیشەیی' : PERMANENT.includes(r.type) ? 'دانراوە لەلایەن تۆوە' : mins < 1 ? 'ئێستا' : `${mins} خولەک لەمەوبەر`}${r.source !== 'cloud' && r.up ? ` · 👍 ${esc(r.up)}` : ''}</small>${waitHtml}<div class="kw-pop-actions">${!isAdmin && ((r.source === 'cloud' && isMine(r.fid)) || r.source === 'outbox') ? `<button class="kw-pop-del" data-act="mine" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}${isAdmin ? `${r.type === 'camera' ? `<button class="kw-pop-edit" data-act="limit" data-id="${esc(r.id)}" data-type="camera">✏️ گۆڕینی سنووری خێرایی</button>` : ''}<button class="kw-pop-del" data-act="del" data-id="${esc(r.id)}" data-type="${esc(r.type)}">🗑 سڕینەوە بۆ هەمووان</button>` : ''}<button data-act="up" data-id="${esc(r.id)}" data-type="${esc(r.type)}">هێشتا هەیە</button><button data-act="gone" data-id="${esc(r.id)}" data-type="${esc(r.type)}">${PERMANENT.includes(r.type) ? 'لای من بیشارەوە' : 'نەماوە'}</button></div></div>`,
       };
     });
   }, [visibleReports, isAdmin, waitAt]);
@@ -1252,7 +1252,11 @@ function App() {
             .catch(() => flash('دەنگەکە نەنێردرا — ئینتەرنێت بپشکنە', 'err'));
         } else flash('تەنها لای تۆ شاردرایەوە');
       } else if (b.dataset.act === 'up') { setReports((rs) => rs.map((r) => (same(r) ? { ...r, up: (r.up || 0) + 1, t: PERMANENT.includes(r.type) ? r.t : Date.now() } : r))); flash('سوپاس! ڕاپۆرتەکە نوێ کرایەوە'); }
-      else { setReports((rs) => rs.filter((r) => !same(r))); if (/^[so]/.test(id)) setHidden((h) => [...h, id]); flash(/^[so]/.test(id) ? 'تەنها لای تۆ شاردرایەوە' : 'ڕاپۆرتەکە لابرا'); }
+      else {
+        // v79: a report of mine that still waits for internet is taken out of the queue, not only hidden here
+        const q = adminRef.current.list.find(same);
+        if (q?.source === 'outbox') { removeQueued(q.t); flash('لابرا ✓'); M.current?.closePopups(); return; }
+        setReports((rs) => rs.filter((r) => !same(r))); if (/^[so]/.test(id)) setHidden((h) => [...h, id]); flash(/^[so]/.test(id) ? 'تەنها لای تۆ شاردرایەوە' : 'ڕاپۆرتەکە لابرا'); }
       M.current?.closePopups();
     };
     document.addEventListener('click', onClick);
@@ -1307,7 +1311,7 @@ function App() {
     watchId.current = null; watchKind.current = null;
   };
   const startGps = useCallback((recenter = true) => {
-    if (!navigator.geolocation) { setGpsState('error'); flash('ئەم وێبگەڕە GPS ـی نییە', 'err'); return; }
+    if (!navigator.geolocation) { setGpsState('error'); flash('ئەم وێبگەڕە GPSـی نییە', 'err'); return; }
     if (recenter) setFollow(true);
     if (watchId.current != null) return;
     setGpsState('asking');
@@ -1366,7 +1370,7 @@ function App() {
       }
       // app 1.1: no prompt available, so offer to open the app's settings once
       try { if (localStorage.getItem('kw-notif-hint')) return; localStorage.setItem('kw-notif-hint', '1'); } catch { /* ignore */ }
-      if (BgGeo && window.confirm('بۆ ئەوەی ئەپەکە لە پشتەوە کار بکات و جەرەسی کامێرا لێبدات، Notification چالاک بکە.\n\nڕێکخستنەکانی ئەپەکە بکرێتەوە؟ (Notifications ← Allow)')) {
+      if (BgGeo && window.confirm('بۆ ئەوەی ئەپەکە لە پشتەوە کار بکات و زەنگی کامێرا لێبدات، Notification چالاک بکە.\n\nڕێکخستنەکانی ئەپەکە بکرێتەوە؟ (Notifications ← Allow)')) {
         try { Promise.resolve(BgGeo.openSettings()).catch(() => {}); } catch { /* ignore */ }
       }
     }, 2500);
@@ -1507,7 +1511,7 @@ function App() {
       catch (e) { if (e.name !== 'AbortError') flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری گەڕان سەرقاڵە، چەند چرکەیەکی تر دووبارە هەوڵ بدەرەوە', 'err'); }
       finally { if (!ctrl.signal.aborted) setSearching(false); }
     }, 450);
-    return () => { clearTimeout(t); ctrl.abort(); };
+    return () => { clearTimeout(t); ctrl.abort(); setSearching(false); }; // v79: the spinner never stays after a cancelled search
   }, [query, sheet]); // eslint-disable-line
 
   // voice search: record a few seconds, send to /api/stt (Google, Sorani ckb-IQ); fall back to the phone's own recogniser
@@ -1606,6 +1610,7 @@ function App() {
   const planId = useRef(0); // v74: only the newest route request may fill the routes screen
   const planRoute = async (p = place) => {
     if (!p) return;
+    if (navNow.current) { if (!window.confirm('ڕێنیشاندانی ئێستا بوەستێت و ئەم شوێنە بکرێتەوە؟')) return; stopNav(); } // v79: a new place during a trip ends the old trip cleanly first
     const myPlan = ++planId.current;
     const fresh = () => planId.current === myPlan;
     if (!pos) flash('GPS نەدۆزرایەوە — ڕێگا لە ناوەڕاستی نەخشەوە حیساب دەکرێت', 'warn');
@@ -1727,7 +1732,8 @@ function App() {
     const remaining = r.distance - snap.along;
     // v46: a stop on the way was reached
     const nextStop = (r.stops || []).find((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5));
-    if (nextStop && haversine(pos, nextStop) < 60) {
+    // v79: a stop off the road (up to 600 m, from «along my route») counts as reached when the car passes its nearest point
+    if (nextStop && haversine(pos, nextStop) < 60 + Math.min(600, snapToLine(nextStop, r.coords, r.cum).dist)) {
       setNav((n) => n && { ...n, reached: [...(n.reached || []), nextStop] });
       flash('گەیشتیتە وەستانەکە — دواتر ڕێگاکە بەردەوام دەبێت');
     }
@@ -1883,7 +1889,7 @@ function App() {
         if (rep.type === 'bump') { const quiet = Date.now() - lastBumpBell.current < 15000; lastBumpBell.current = Date.now(); if (quiet) continue; }
         const t = reportById[rep.type];
         const w = rep.type === 'checkpoint' ? waitAt(rep.pos) : null;
-        flash(`${t.label}${rep.limit ? ` (${rep.limit})` : ''} لە ${fmtDist(ahead)} ی پێشەوە${w ? ` · وەستان: ${w.sub}` : ''}`, 'warn');
+        flash(`${t.label}${rep.limit ? ` (${rep.limit})` : ''} ${fmtDist(ahead)} لە پێشەوە${w ? ` · وەستان: ${w.sub}` : ''}`, 'warn');
         navigator.vibrate?.([120, 80, 120]);
         if (voiceOn && !pageQuiet()) say([`alert_${rep.type}`], { chime: rep.type === 'camera' ? 'camera' : rep.type === 'bump' ? 'bump' : 'default', valid: stillAhead });
       }
@@ -1997,7 +2003,7 @@ function App() {
     }
     const center = posNow.current || lastFix.current;
     if (!center) return;
-    if (W.busy) { W.again = true; return; }
+    if (W.busy) { W.again = true; W.againHiding = W.againHiding || hiding; return; } // v79: a retry keeps «hiding»
     W.busy = true;
     try {
       await loadVoice(); // which sounds are recorded decides between the clips and Android's own voice
@@ -2065,7 +2071,7 @@ function App() {
       if (typeof KnNav.watch !== 'function' || /implement/i.test(String(e?.code || '') + String(e?.message || e || '')) || ++W.fails >= 5) W.no = true;
     } finally {
       W.busy = false;
-      if (W.again) { W.again = false; setTimeout(() => sendWatchRef.current(), 500); }
+      if (W.again) { const h = !!W.againHiding; W.again = false; W.againHiding = false; setTimeout(() => sendWatchRef.current({ hiding: h }), 500); }
     }
   };
   const sendWatchRef = useRef(sendWatch); sendWatchRef.current = sendWatch;
@@ -2191,7 +2197,7 @@ function App() {
     try {
       const items = await fetchNearby(cat, at);
       setResults(items);
-      if (!items.length) flash(`هیچ ${cat.label}یەک لە نزیکەوە نەدۆزرایەوە`, 'warn');
+      if (!items.length) flash(`لە نزیکەوە هیچ «${cat.label}» نەدۆزرایەوە`, 'warn');
     } catch { flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری نەخشە سەرقاڵە، دووبارە هەوڵ بدەرەوە', 'err'); }
     setCatBusy(null);
   };
@@ -2330,11 +2336,11 @@ function App() {
     const r = nav.route;
     const dest = r.coords[r.coords.length - 1];
     const left = (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5));
-    if (!navView?.pos && !pos) { flash('GPS نەدۆزرایەوە — چاوەڕێ بکە و دووبارە هەوڵبدەوە', 'err'); return; } // v74: was worked out from the start of the route
+    if (!navView?.pos && !pos) { flash('GPS نەدۆزرایەوە — چاوەڕێ بکە و دووبارە هەوڵ بدەرەوە', 'err'); return; } // v74: was worked out from the start of the route
     flash('ڕێگا لە ڕێی ئەو شوێنەوە دەدۆزرێتەوە…');
     fetchRoutes(navView?.pos || pos || r.coords[0], dest, r.mode, r.truck ? 'truck' : vehicle, [...left, x.pos].sort((a, b) => snapToLine(a, r.coords, r.cum).along - snapToLine(b, r.coords, r.cum).along))
       .then((rs) => { setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); setSheet('nav'); setAlong({ cat: null, list: null }); flash(`${x.name} زیاد کرا وەک وەستان ✓`); })
-      .catch(() => flash('ڕێگا نەدۆزرایەوە — دووبارە هەوڵبدەوە', 'err'));
+      .catch(() => flash('ڕێگا نەدۆزرایەوە — دووبارە هەوڵ بدەرەوە', 'err'));
   };
 
   /* ----- v46: keep the map of a route on the phone, for places without internet ----- */
@@ -2379,6 +2385,7 @@ function App() {
     return true;
   };
   const openSaved = (x) => {
+    if (navNow.current) { if (!window.confirm('ڕێنیشاندانی ئێستا بوەستێت و ئەم شوێنە بکرێتەوە؟')) return; stopNav(); } // v79: a new place during a trip ends the old trip cleanly first
     setPlace({ name: x.name, address: '', pos: x.dest });
     startNav(false, x.route.cum ? x.route : { ...x.route, cum: cumulative(x.route.coords) });
   };
@@ -2391,7 +2398,7 @@ function App() {
     const sw = (await navigator.serviceWorker?.ready.catch(() => null))?.active;
     if (!sw) { flash('ئەم مۆبایلە ڕێگە نادات — لە Chrome ی نوێ بیکەرەوە', 'warn'); return; }
     const urls = M.current?.routeTileUrls(route.coords) || [];
-    if (!urls.length) { flash('نەخشەکە هێشتا بار نەبووە — دووبارە هەوڵبدەوە', 'warn'); return; }
+    if (!urls.length) { flash('نەخشەکە هێشتا بار نەبووە — دووبارە هەوڵ بدەرەوە', 'warn'); return; }
     setOffline({ done: 0, total: urls.length, failed: 0 });
     sw.postMessage({ type: 'prefetch-tiles', urls });
     flash('نەخشەی ئەم ڕێگایە پاشەکەوت دەکرێت…');
@@ -2909,7 +2916,7 @@ function App() {
           <div className="kw-place-head"><h2>لەسەر ڕێگاکەم</h2><button className="kw-icon" onClick={() => setSheet('nav')}><X size={20} /></button></div>
           <div className="kw-cats">{CATEGORIES.map((c) => <button key={c.id} className={along.cat?.id === c.id ? 'on' : ''} onClick={() => searchAlong(c)}>{c.emoji} {c.label}</button>)}</div>
           {along.list === 'loading' && <div className="kw-loading"><LoaderCircle className="spin" size={22} /> دەگەڕێم…</div>}
-          {along.list === 'error' && <p className="kw-hint">نەدۆزرایەوە — دووبارە هەوڵبدەوە.</p>}
+          {along.list === 'error' && <p className="kw-hint">نەدۆزرایەوە — دووبارە هەوڵ بدەرەوە.</p>}
           {Array.isArray(along.list) && !along.list.length && <p className="kw-hint">هیچ {along.cat?.label} لە نزیک ڕێگاکەت نەدۆزرایەوە.</p>}
           {Array.isArray(along.list) && along.list.map((x) => (
             <div key={x.id} className="kw-along-row">

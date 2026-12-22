@@ -27,7 +27,7 @@ export const PHRASES = [
   { group: 'ئاگادارکردنەوە', items: [
     ['alert_police', 'ئاگاداربە، پۆلیس لە پێشەوەیە'], ['alert_crash', 'ئاگاداربە، ڕووداو لە پێشەوەیە'], ['alert_hazard', 'ئاگاداربە، مەترسی لەسەر ڕێگا'],
     ['alert_traffic', 'قەرەباڵغی لە پێشەوەیە'], ['alert_closure', 'ڕێگا داخراوە لە پێشەوە'], ['alert_camera', 'کامێرای خێرایی لە پێشەوەیە'], ['alert_bump', 'ئاگاداربە، تاسە لە پێشەوەیە'], ['alert_checkpoint', 'ئاگاداربە، خاڵی پشکنین لە پێشەوەیە'],
-    ['speeding', 'خێراییت زۆرە، هێواش بەرەوە'],
+    ['speeding', 'خێراییت زۆرە، هێواشتر بڕۆ'],
   ] },
   // v58: said once when the road's speed limit changes
   { group: 'سنووری خێرایی', items: [
@@ -239,7 +239,8 @@ function toNative(r, info) {
   const bt = !!info.bluetooth, smart = !!info.smart;
   if (r === 'nav') return 'media';
   if (r === 'phone') return smart ? 'phoneauto' : bt ? 'phone' : 'media';
-  if (r === 'smart') return smart ? 'smart' : bt ? 'call' : 'media';
+  // v79: a car or adapter without hands-free (music only) keeps the voice as music, not on the phone's speaker
+  if (r === 'smart') return smart ? 'smart' : bt && info.sco !== false ? 'call' : 'media';
   if (r === 'call' || r === 'auto') return smart ? 'auto' : bt ? 'call' : 'media';
   return 'media';
 }

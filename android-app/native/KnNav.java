@@ -112,6 +112,7 @@ public class KnNav extends Plugin {
     // prompts wait here while another one is playing
     private final List<Prompt> queue = new ArrayList<>();
     private boolean playing;
+    private long playTok; // v79: only the prompt now playing may end "playing"
     private long playingSince; // v78: a prompt that never reports its end can't silence the rest of the trip
 
     private final LocationListener listener = new LocationListener() {
@@ -752,7 +753,8 @@ public class KnNav extends Plugin {
         if (list.isEmpty()) { next(); return; }
         playing = true;
         playingSince = now();
-        audio.playNative(list, p.free ? watchVoice : voiceRoute, () -> main.post(() -> { playing = false; next(); }));
+        final long tok = ++playTok;
+        audio.playNative(list, p.free ? watchVoice : voiceRoute, () -> main.post(() -> { if (tok != playTok) return; playing = false; next(); }));
     }
 
     private KnAudio audio() {

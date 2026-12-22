@@ -5,6 +5,7 @@ android-app/node_modules
 android-app/android
 firestore-ready.rules
 public/*.apk
+public/*.part
 .env
 .env.*
 *.env.local

@@ -5,7 +5,7 @@
 # kn apk (v65): waits for the newest Android build on GitHub, puts the APK on the site and in Downloads.
 # When a zip changes the Android app, plain kn does the kn apk part by itself.
 # Install once (Termux):
-#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v78.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
+#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v79.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
 # Then each time: kn          (new version)
 #                 kn voices   (new voices)
 set -u
@@ -257,7 +257,11 @@ ok "ئامادەیە"
 
 step "کۆپیکردن بۆ $REPO"
 # .git, .env* and node_modules on the phone stay as they are; nothing on the phone is deleted (public/voice keeps your voices)
-( cd "$SRC" && tar --exclude=.git --exclude='.env' --exclude='.env.*' --exclude=node_modules -cf - . ) | tar -xf - -C "$REPO" || die "کۆپیکردن سەرنەکەوت."
+( cd "$SRC" && tar --exclude=.git --exclude='.env' --exclude='.env.*' --exclude=node_modules --exclude=./public/voice -cf - . ) | tar -xf - -C "$REPO" || die "کۆپیکردن سەرنەکەوت."
+# v79: voices from the zip are only added when the phone does not have them yet (a voice put in with «kn voices» stays)
+if [ -d "$SRC/public/voice" ]; then
+  ( cd "$SRC" && tar -cf - public/voice ) | tar -xf - -C "$REPO" --skip-old-files || die "کۆپیکردن سەرنەکەوت."
+fi
 rm -rf "$KN_TMP"; KN_TMP=""
 ok "کۆپی کرا"
 
@@ -282,13 +286,14 @@ done
 step "ناردن بۆ GitHub"
 git add -A || die "git add سەرنەکەوت."
 # v65: does this zip change the Android app? Then GitHub builds a new APK after the push.
-APPCH="$(git diff --cached --name-only | grep -E "$ANDROID_PATHS" || true)"
 if git diff --cached --quiet; then
   ok "هیچ گۆڕانکارییەک نییە بۆ commit"
 else
   git commit -q -m "$VER" || die "git commit سەرنەکەوت. ئەگەر ناوت پرسی: git config --global user.name \"Jamal\" و git config --global user.email ..."
   ok "commit: $VER"
 fi
+# v79: everything not yet on GitHub counts (also a commit whose push failed last time), so the APK is not skipped
+APPCH="$( { git log --name-only --format= '@{u}..HEAD' 2>/dev/null || git diff --name-only HEAD~1 HEAD 2>/dev/null; } | grep -E "$ANDROID_PATHS" || true)"
 push_github
 APK_FAIL=0
 if [ -n "$APPCH" ]; then

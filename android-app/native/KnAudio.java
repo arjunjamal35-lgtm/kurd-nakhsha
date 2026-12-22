@@ -89,6 +89,8 @@ public class KnAudio extends Plugin {
     private boolean active = false;     // the phone's audio mode is ours ("call" or "phone")
     private String activeRoute = null;  // which of the two
     private boolean activeToCar = false;
+    private boolean activeReady = false; // v79: the call audio is set up (car open, or loudspeaker); false while waiting
+    private long activeSince = 0;
     private int baseMode = AudioManager.MODE_NORMAL;
     private boolean baseSpeaker = false;
     private long ownEndAt = 0;          // when our own last prompt ended (elapsed ms)
@@ -179,8 +181,8 @@ public class KnAudio extends Plugin {
     private String resolve(String asked, AudioManager a) {
         if (asked == null) return "media";
         switch (asked) {
-            case "auto":
-                return bluetoothConnected(a) ? "call" : "media";
+            case "auto": // v79: a car or adapter without hands-free keeps the voice as music (not on the phone's speaker)
+                return bluetoothConnected(a) && scoAvailable(a) ? "call" : "media";
             case "phoneauto":
                 return bluetoothConnected(a) ? "phone" : "media";
             case "smart": {
@@ -256,6 +258,7 @@ public class KnAudio extends Plugin {
         active = false;
         activeRoute = null;
         activeToCar = false;
+        activeReady = false;
     }
 
     /** stops the prompt now playing and answers whoever was waiting for it; the audio mode stays as it is */
@@ -367,6 +370,8 @@ public class KnAudio extends Plugin {
                     return;
                 }
                 if (active) { // still open from the prompt before: no need to wait for the car again
+                    // v79: unless the prompt before was still waiting for the car: go on waiting for it
+                    if ("call".equals(route) && !activeReady) { waitForCar(list, route, call, s, activeSince); return; }
                     go(list, route, call, s, 150);
                     return;
                 }
@@ -375,6 +380,8 @@ public class KnAudio extends Plugin {
                 active = true;
                 activeRoute = route;
                 activeToCar = false;
+                activeReady = false;
+                activeSince = SystemClock.elapsedRealtime();
                 a.setMode(AudioManager.MODE_IN_COMMUNICATION);
                 if ("call".equals(route) && bluetoothConnected(a)) {
                     boolean asked2 = false;
@@ -392,6 +399,7 @@ public class KnAudio extends Plugin {
                     if (asked2) { waitForCar(list, route, call, s, SystemClock.elapsedRealtime()); return; }
                 }
                 useSpeaker(a); // no car (or it refused): loudspeaker, never the quiet earpiece
+                activeReady = true;
                 go(list, route, call, s, 200);
             } catch (Exception e) {
                 finish();
@@ -405,12 +413,13 @@ public class KnAudio extends Plugin {
         if (s != seq || call != current) return;
         final AudioManager a = am();
         long waited = SystemClock.elapsedRealtime() - since;
-        if (scoOpen(a) && waited >= 900) { activeToCar = true; go(list, route, call, s, 700); return; } // the car switches from the radio
+        if (scoOpen(a) && waited >= 900) { activeToCar = true; activeReady = true; go(list, route, call, s, 700); return; } // the car switches from the radio
         if (waited >= SCO_MAX_WAIT) {
             try {
                 if (Build.VERSION.SDK_INT >= 31) a.clearCommunicationDevice();
                 useSpeaker(a);
             } catch (Exception ignored) { }
+            activeReady = true;
             go(list, route, call, s, 200);
             return;
         }
