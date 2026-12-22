@@ -66,8 +66,8 @@ export function pointAlong(coords, cum, d) {
 
 export function fmtDist(m) {
   if (m == null || isNaN(m)) return '';
-  if (m < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} م`;
-  return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} کم`;
+  if (Math.round(m / 10) * 10 < 1000) return `${Math.max(10, Math.round(m / 10) * 10)} م`; // v77: 995–999 m is «1.0 کم», not «1000 م»
+  return `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} کم`;
 }
 
 export function fmtDuration(sec) {

@@ -57,7 +57,7 @@ service cloud.firestore {
         && request.resource.data.expiresAt is int
         && request.resource.data.expiresAt > request.time.toMillis()
         && request.resource.data.expiresAt <= maxEnd(request.resource.data.type)
-        && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp)
+        && (!('ttlAt' in request.resource.data) || (request.resource.data.ttlAt is timestamp && request.resource.data.ttlAt.toMillis() == request.resource.data.expiresAt))
         && request.resource.data.up == 0 && request.resource.data.down == 0;
       // a vote adds one to "up" or "down" (not both), and may only push the end time later — nobody can make a report vanish
       allow update: if !('secret' in resource.data)
@@ -67,7 +67,7 @@ service cloud.firestore {
         && request.resource.data.expiresAt is int
         && request.resource.data.expiresAt >= resource.data.expiresAt
         && (request.resource.data.expiresAt == resource.data.expiresAt || request.resource.data.expiresAt <= maxEnd(resource.data.type))
-        && (!('ttlAt' in request.resource.data) || request.resource.data.ttlAt is timestamp);
+        && (!('ttlAt' in request.resource.data) || (request.resource.data.ttlAt is timestamp && request.resource.data.ttlAt.toMillis() == request.resource.data.expiresAt)); // v77: the delete time is always the end time, so a vote can't make a report vanish
       // v68: the phone that added a report can remove it for everyone: it shows the secret whose SHA-256 is "own"
       // and sets the end to now (the report then disappears for all, and Firebase deletes it later by itself)
       allow update: if ('own' in resource.data) && !('secret' in resource.data)

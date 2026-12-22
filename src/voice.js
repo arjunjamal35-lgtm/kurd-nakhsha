@@ -282,8 +282,11 @@ function nativeUrls(keys, bell) {
 // and, for anything not recorded, Android's own text-to-speech. This keeps working with the screen off
 // and lowers music while it speaks, also when no Bluetooth is connected.
 let nativeInfo = null; // last answer of KnAudio.info(), refreshed now and then
+// v77: an app that does not choose by itself (1.13) needs a fresh answer about Bluetooth (the car often connects
+// after the app opens): 2 s then, 15 s otherwise
 async function knInfo() {
-  if (nativeInfo && Date.now() - nativeInfo.at < 15000) return nativeInfo;
+  const maxAge = nativeInfo && nativeInfo.smart ? 15000 : 2000;
+  if (nativeInfo && Date.now() - nativeInfo.at < maxAge) return nativeInfo;
   try { const i = await Promise.resolve(knAudio.info()); nativeInfo = { ...(i || {}), at: Date.now() }; } catch { nativeInfo = { at: Date.now() }; }
   return nativeInfo;
 }
@@ -295,14 +298,17 @@ const blobB64 = (blob) => new Promise((res) => {
 });
 // v51: the Android player cannot reach the internet-less copy kept by the app, so the clip is handed over
 // as data (read through the service worker, which answers from the phone). Falls back to the address.
+// v77: each shipped clip is read once (from the phone's saved copy first), not downloaded again for every prompt
+const itemCache = new Map();
 async function fileItem(u) {
+  if (itemCache.has(u)) return itemCache.get(u);
   try {
-    const r = await fetch(u);
+    const r = (typeof caches !== 'undefined' && await caches.match(u).catch(() => null)) || await fetch(u);
     if (r.ok) {
       const blob = await r.blob();
       const b64 = await blobB64(blob);
       const ext = (/\.([a-z0-9]+)$/i.exec(u)?.[1] || 'mp3').toLowerCase();
-      if (b64) return { b64, ext };
+      if (b64) { const it = { b64, ext }; itemCache.set(u, it); return it; }
     }
   } catch { /* use the address */ }
   return { url: new URL(u, location.origin).href };

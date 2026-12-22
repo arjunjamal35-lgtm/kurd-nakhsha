@@ -5,7 +5,7 @@
 # kn apk (v65): waits for the newest Android build on GitHub, puts the APK on the site and in Downloads.
 # When a zip changes the Android app, plain kn does the kn apk part by itself.
 # Install once (Termux):
-#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v76.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
+#   unzip -o -j ~/storage/downloads/Kurd-Nakhsha-v78.zip scripts/kn.sh -d $PREFIX/bin && mv -f $PREFIX/bin/kn.sh $PREFIX/bin/kn && chmod +x $PREFIX/bin/kn
 # Then each time: kn          (new version)
 #                 kn voices   (new voices)
 set -u
@@ -270,7 +270,8 @@ fi
 
 # keep kn itself up to date
 if [ -f "$REPO/scripts/kn.sh" ] && [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ]; then
-  cp -f "$REPO/scripts/kn.sh" "$PREFIX/bin/kn" && chmod +x "$PREFIX/bin/kn"
+  # v77: a new file moved into place, not written over the running one (bash keeps reading the old file)
+  cp -f "$REPO/scripts/kn.sh" "$PREFIX/bin/kn.new" && chmod +x "$PREFIX/bin/kn.new" && mv -f "$PREFIX/bin/kn.new" "$PREFIX/bin/kn"
 fi
 
 step "پاراستنی نهێنییەکان (.env)"

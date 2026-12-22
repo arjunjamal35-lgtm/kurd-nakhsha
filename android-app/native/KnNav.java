@@ -73,6 +73,7 @@ public class KnNav extends Plugin {
     private List<Way> ways = new ArrayList<>();
     private double prevLat = Double.NaN, prevLon = Double.NaN, heading = Double.NaN, freeSpeed;
     private double spLat = Double.NaN, spLon = Double.NaN; private long spAt;
+    private double tsLat = Double.NaN, tsLon = Double.NaN; private long tsAt; // v78: the trip's own speed from positions
     private int fLimSeen, fLimN, fLimSaid, fOver;
     private long fLimAt = Long.MIN_VALUE / 4, lastBumpAt = Long.MIN_VALUE / 4;
     private android.os.PowerManager.WakeLock wake;
@@ -111,6 +112,7 @@ public class KnNav extends Plugin {
     // prompts wait here while another one is playing
     private final List<Prompt> queue = new ArrayList<>();
     private boolean playing;
+    private long playingSince; // v78: a prompt that never reports its end can't silence the rest of the trip
 
     private final LocationListener listener = new LocationListener() {
         @Override public void onLocationChanged(Location l) { onFix(l); }
@@ -216,7 +218,7 @@ public class KnNav extends Plugin {
             lat = la; lon = lo; cum = cu; total = cu[n - 1];
             hint = 0; along = 0; offCount = 0; offSaid = false; arrived = false;
             limFrom = new double[0]; limTo = new double[0]; limVal = new int[0];
-            limNow = 0; limSeen = 0; limSeenN = 0; limSaid = 0; overCount = 0;
+            limNow = 0; limSeen = 0; limSeenN = 0; limSaid = 0; overCount = 0; tsLat = Double.NaN;
         } else if (newRoute || lat.length < 2) {
             throw new IllegalArgumentException("no route");
         }
@@ -529,7 +531,7 @@ public class KnNav extends Plugin {
         if (kmh < 20) { fLimSeen = 0; fLimN = 0; if (kmh < 5) fLimSaid = 0; return; }
         if (lim <= 0) return;
         if (lim == fLimSeen) fLimN++; else { fLimSeen = lim; fLimN = 1; }
-        if (fLimN != 2 || fLimSaid == lim || now - fLimAt < 15000) return;
+        if (fLimN < 2 || fLimSaid == lim || now - fLimAt < 15000) return; // v78: < 2, a limit held back by the 15 s gate is said later
         fLimSaid = lim; fLimAt = now;
         if (!announceOn) return;
         Prompt p = new Prompt(); p.id = "limit:" + lim; p.speed = true; p.free = true; p.text = "";
@@ -575,8 +577,18 @@ public class KnNav extends Plugin {
     /** Moves along the route to (la, lo) and returns the prompts due now (in the order to say them). */
     List<Prompt> step(double la, double lo, double speed) {
         List<Prompt> due = new ArrayList<>();
-        if (!armed || arrived || lat.length < 2) return due;
-        if (speed >= 0) speedMps = speed;
+        if (!armed || lat.length < 2) return due;
+        // v78: the speed first (also after arriving, so a parked car does not keep the phone awake), and worked out
+        // from the last fixes when the GPS gives none (a stale speed said "you are too fast" while standing still)
+        long tnow = now();
+        if (speed >= 0 && !Double.isNaN(speed)) { speedMps = speed; tsLat = la; tsLon = lo; tsAt = tnow; }
+        else if (Double.isNaN(tsLat)) { tsLat = la; tsLon = lo; tsAt = tnow; speedMps = 0; }
+        else if (tnow - tsAt >= 900) {
+            double v = dist(tsLat, tsLon, la, lo) / ((tnow - tsAt) / 1000.0);
+            speedMps = v < 0.7 ? 0 : speedMps > 0 ? speedMps * 0.5 + v * 0.5 : v;
+            tsLat = la; tsLon = lo; tsAt = tnow;
+        }
+        if (arrived) return due;
         double[] s = snap(la, lo);
         double d = s[0], a = s[1];
         if (d > offRoute) {
@@ -595,6 +607,7 @@ public class KnNav extends Plugin {
         double remaining = total - along;
         if (remaining < arriveDist * 0.7 || dist(la, lo, lat[lat.length - 1], lon[lon.length - 1]) < arriveDist) {
             arrived = true;
+            speedMps = 0; // v78: the phone is no longer kept awake for the trip once it has arrived
             Prompt p = new Prompt(); p.id = "arrive"; p.keys = new String[] { "arrive" }; p.text = ""; p.chime = "";
             due.add(p);
             said.add("arrive");
@@ -634,7 +647,7 @@ public class KnNav extends Plugin {
         limNow = lim;
         if (lim > 0) {
             if (lim == limSeen) limSeenN++; else { limSeen = lim; limSeenN = 1; }
-            if (announceOn && limSeenN == 2 && limSaid != lim && now - lastAnnounceAt >= 15000) {
+            if (announceOn && limSeenN >= 2 && limSaid != lim && now - lastAnnounceAt >= 15000) {
                 limSaid = lim; lastAnnounceAt = now;
                 Prompt p = new Prompt(); p.id = "limit:" + lim; p.speed = true; p.text = "";
                 p.keys = new String[] { "limit_" + lim }; p.chime = clips.containsKey("limit_" + lim) ? "" : "default";
@@ -726,6 +739,7 @@ public class KnNav extends Plugin {
     }
 
     private void next() {
+        if (playing && now() - playingSince > 40000) playing = false;
         if (playing || queue.isEmpty() || visible) { if (visible) queue.clear(); return; }
         KnAudio audio = audio();
         if (audio == null) { queue.clear(); return; }
@@ -737,6 +751,7 @@ public class KnNav extends Plugin {
         synchronized (lock) { list = items(p); }
         if (list.isEmpty()) { next(); return; }
         playing = true;
+        playingSince = now();
         audio.playNative(list, p.free ? watchVoice : voiceRoute, () -> main.post(() -> { playing = false; next(); }));
     }
 

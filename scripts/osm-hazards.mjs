@@ -39,7 +39,7 @@ for (const [name, bbox] of AREAS) {
     const lat = e.lat ?? e.center?.lat, lon = e.lon ?? e.center?.lon;
     if (lat == null) continue;
     const t = e.tags || {}, cam = t.highway === 'speed_camera', lim = parseInt(t.maxspeed, 10);
-    osm.push({ type: cam ? 'camera' : 'bump', sub: cam ? 'کامێرای خێرایی' : 'تاس', ...(cam && lim > 0 ? { limit: lim } : {}), pos: [+lat.toFixed(6), +lon.toFixed(6)] });
+    osm.push({ type: cam ? 'camera' : 'bump', sub: cam ? 'کامێرای خێرایی' : 'تاسە', ...(cam && lim > 0 ? { limit: lim } : {}), pos: [+lat.toFixed(6), +lon.toFixed(6)] });
   }
   console.log(`   ✅ ${els.length}`);
   await wait(3000);

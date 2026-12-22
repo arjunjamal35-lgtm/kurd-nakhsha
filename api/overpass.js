@@ -24,9 +24,8 @@ export default async function handler(req, res) {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), Math.min(20000, left));
       const r = await fetch(s, { method: 'POST', body: `data=${encodeURIComponent(data)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'KurdNakhsha/1.0' }, signal: ctrl.signal });
-      clearTimeout(t);
-      if (!r.ok) continue;
-      const text = await r.text();
+      if (!r.ok) { clearTimeout(t); continue; }
+      const text = await r.text().finally(() => clearTimeout(t)); // v77: the time limit covers reading the answer too
       if (!text.trim().startsWith('{')) continue; // some servers answer errors as XML/HTML
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');

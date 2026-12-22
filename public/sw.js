@@ -28,16 +28,23 @@ async function trim(name, max) {
 }
 let tileWrites = 0;
 
+// v77: on a weak signal ("connected" but no data) the network can hang for a minute: with a saved copy, wait at most
+// 5 s, then answer from the copy (the network answer still updates the copy when it comes). An error answer
+// (404/502) also gives the saved copy when there is one.
 async function networkFirst(req, cacheName, fallbackKey) {
   const c = await caches.open(cacheName);
+  const key = fallbackKey || req;
+  const hit = await c.match(key);
+  const net = fetch(req).then((res) => { if (res.ok) c.put(key, res.clone()).catch(() => {}); return res; });
+  if (!hit) return net;
+  net.catch(() => {});
+  const timeout = new Promise((r) => setTimeout(() => r(null), 5000));
   try {
-    const res = await fetch(req);
-    if (res.ok) c.put(fallbackKey || req, res.clone());
-    return res;
-  } catch (err) {
-    const hit = await c.match(fallbackKey || req);
-    if (hit) return hit;
-    throw err;
+    const res = await Promise.race([net, timeout]);
+    if (res && res.ok) return res;
+    return hit;
+  } catch {
+    return hit;
   }
 }
 async function cacheFirst(req, cacheName) {

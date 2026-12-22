@@ -11,7 +11,7 @@ import {
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
-import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported } from './offline.js';
+import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
 // v61: the offline-map part of the menu is a separate file. With no internet it could not be fetched if the
 // phone had never opened this version of the menu, and the whole app showed the error page. Now it is fetched
@@ -21,14 +21,14 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, chime, setChimeOnly, setChimeAlways } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.13'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.14'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -53,10 +53,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '76'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '78'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 15; // v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 16; // v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -795,6 +795,7 @@ function App() {
   const lastReroute = useRef(0);
   const rerouteFails = useRef(0);
   const alerted = useRef({});
+  const hideSaid = useRef(null); // v77: spoken/alerted at the moment the page was hidden during a trip
   const lastTouch = useRef(0);
   const lastBumpBell = useRef(0);
   const justAdded = useRef(null);
@@ -947,8 +948,9 @@ function App() {
     const { best, fastest, list } = routeInfo;
     if (!list.length || best === fastest) return '';
     const c = list[fastest].counts;
-    const why = [c.closure && 'داخراوی', c.traffic && 'قەرەباڵغی', c.crash && 'ڕووداو', c.checkpoint && 'خاڵی پشکنین'].filter(Boolean);
-    return why.length ? `خێراترین ڕێگا ${why.join(' و ')}ی تێدایە، بۆیە ئەمە باشترە` : '';
+    // v77: each word carries its own «ی» (it was added once after the last word: «قەرەباڵغیی»)
+    const why = [c.closure && 'داخراوی', c.traffic && 'قەرەباڵغی', c.crash && 'ڕووداوی', c.checkpoint && 'خاڵی پشکنینی'].filter(Boolean);
+    return why.length ? `خێراترین ڕێگا ${why.join(' و ')} تێدایە، بۆیە ئەمە باشترە` : '';
   })();
 
   /* ----- keep floating buttons right above whatever panel is open ----- */
@@ -1047,7 +1049,7 @@ function App() {
     const fix = (x) => (x && x.pos === p && x.name === '…' ? { ...x, ...info, pos: p } : x);
     setPlaces((ps) => ({ home: fix(ps.home), work: fix(ps.work) }));
     setRecents((rs) => rs.map(fix));
-    setFavs((fs) => fs.map((f) => (f.pos === p && f.name === '…' ? { ...f, name: info.name, address: info.address } : f)));
+    setFavs((fs) => fs.map((f) => (f.pos === p && (f.name === '…' || f.name === 'شوێنی دڵخواز') ? { ...f, name: info.name, address: info.address } : f)));
   }, [nav]);
   handlersRef.current = {
     onUserMove: () => { setFollow(false); lastTouch.current = Date.now(); },
@@ -1386,7 +1388,12 @@ function App() {
     const t = setInterval(() => {
       // v73: while the phone warns by itself (app 1.12+), the GPS stays on for 30 minutes of standing still (a long checkpoint)
       const idle = document.visibilityState === 'hidden' && !navNow.current && Date.now() - lastMoveAt.current > (watchArmed.current ? 30 : 15) * 60000;
-      if (idle && watchId.current != null && watchId.current !== 'native') { stopGpsWatch(); setGpsState('idle'); }
+      if (!idle || watchId.current == null || watchId.current === 'native') return;
+      // v78: the GPS keeps the app running in the background: not stopped while the Iraq map is downloading
+      Promise.resolve(offlineSupported ? offlineStatus() : null).catch(() => null).then((st) => {
+        if (st?.state === 'downloading') return;
+        if (watchId.current != null && watchId.current !== 'native') { stopGpsWatch(); setGpsState('idle'); }
+      });
     }, 60000);
     const back = () => { if (document.visibilityState === 'visible' && watchId.current == null) { lastMoveAt.current = Date.now(); startGps(false); } };
     document.addEventListener('visibilitychange', back);
@@ -1494,10 +1501,11 @@ function App() {
         const mine = [places.home && { ...places.home, name: 'ماڵ', address: places.home.name }, places.work && { ...places.work, name: 'کار', address: places.work.name }, ...favs.map((f) => ({ name: f.name, address: f.address || '⭐', pos: f.pos })), ...recents]
           .filter((x) => x && qs && [x.name, x.address].some((t) => skel(t).includes(qs)))
           .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
+        if (ctrl.signal.aborted) return; // v77: a newer search has started
         setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
       }
       catch (e) { if (e.name !== 'AbortError') flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری گەڕان سەرقاڵە، چەند چرکەیەکی تر دووبارە هەوڵ بدەرەوە', 'err'); }
-      finally { setSearching(false); }
+      finally { if (!ctrl.signal.aborted) setSearching(false); }
     }, 450);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [query, sheet]); // eslint-disable-line
@@ -1879,7 +1887,7 @@ function App() {
         navigator.vibrate?.([120, 80, 120]);
         if (voiceOn && !pageQuiet()) say([`alert_${rep.type}`], { chime: rep.type === 'camera' ? 'camera' : rep.type === 'bump' ? 'bump' : 'default', valid: stillAhead });
       }
-      if (rep.type === 'camera' && rep.limit && speed > rep.limit + 5 && !alerted.current[rep.id + 's']) {
+      if (rep.type === 'camera' && rep.limit && speedCfg?.warn !== false && speed > rep.limit + 5 && !alerted.current[rep.id + 's']) {
         alerted.current[rep.id + 's'] = 1;
         if (voiceOn && !pageQuiet()) say(['speeding'], { chime: 'camera', valid: stillAhead });
       }
@@ -1899,7 +1907,8 @@ function App() {
     const tag = routeTag(r);
     const withRoute = fresh || planSent.current.route !== tag;
     const ladder = usableDist(r.mode === 'car' ? (speedNow.current > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : [200, 100]);
-    const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: spoken.current, along: n.along || 0, reports: reportsNow.current, alerted: alerted.current });
+    const hs = pageQuiet() ? hideSaid.current : null;
+    const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: hs ? hs.s : spoken.current, along: n.along || 0, reports: reportsNow.current, alerted: hs ? hs.a : alerted.current });
     const bellOnly = soundMode === 'chime';
     const bellToo = soundMode === 'both';
     const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}) }; };
@@ -1944,7 +1953,10 @@ function App() {
         if (watchArmed.current) Promise.resolve(KnNav.spoken()).then((d) => { markSpoken(d?.ids, spoken.current, alerted.current); if (d?.freeLimitSaid > 0) limitSeen.current.said = d.freeLimitSaid; }).catch(() => {});
         return;
       }
-      if (document.visibilityState === 'hidden') { sendPlanRef.current(false); return; }
+      // v77: while hidden the page still marks prompts as said (without saying them): the plans sent while hidden use
+      // what was said up to the moment of hiding, so the phone does not drop a prompt nobody said
+      if (document.visibilityState === 'hidden') { hideSaid.current = { s: { ...spoken.current }, a: { ...alerted.current } }; sendPlanRef.current(false); return; }
+      hideSaid.current = null;
       // back on screen: mark what the phone said meanwhile, so the page does not say it again
       Promise.resolve(KnNav.spoken()).then((d) => { markSpoken(d?.ids, spoken.current, alerted.current); if (d?.limitSaid > 0) limitSeen.current.said = d.limitSaid; }).catch(() => {});
     };
@@ -2046,6 +2058,7 @@ function App() {
       if (plan.clips) W.clipSig = clipSig;
       if (plan.ways) W.waysTick = limitTickNow.current;
       W.at = Date.now();
+      W.fails = 0; // v77: only failures in a row turn it off
     } catch (e) {
       // app 1.11 or older: no watch() yet, the page keeps speaking as before (any other failure: tried again later)
       watchArmed.current = false;
@@ -2144,7 +2157,7 @@ function App() {
   useEffect(() => {
     if (!roadLimit || !speed) { overCount.current = 0; return; }
     if (speed > roadLimit + tol) overCount.current++; else overCount.current = 0;
-    if (overCount.current >= 3 && Date.now() - lastSpeedWarn.current > 45000) {
+    if (overCount.current >= 3 && speedCfg?.warn !== false && Date.now() - lastSpeedWarn.current > 45000) {
       lastSpeedWarn.current = Date.now();
       navigator.vibrate?.([200, 100, 200]);
       // v66: while locked an app that says the limits itself (1.10+) does it; an older app leaves it to the page
@@ -2160,13 +2173,13 @@ function App() {
     if (!driving) { L.v = null; L.n = 0; if (!nav && speed < 5) L.said = null; return; }
     if (!roadLimit) return;
     if (roadLimit === L.v) L.n++; else { L.v = roadLimit; L.n = 1; }
-    if (L.n !== 2 || L.said === roadLimit || Date.now() - L.at < 15000) return;
+    if (L.n < 2 || L.said === roadLimit || Date.now() - L.at < 15000) return; // v77: < 2, a limit held back by the 15 s gate is said later
     L.said = roadLimit; L.at = Date.now();
     setLimitPulse(Date.now());
     if (!voiceOn || speedCfg?.announce === false || nativeLimits()) return;
     const k = `limit_${roadLimit}`;
     if (LIMIT_CLIPS.includes(roadLimit) && hasClip(k)) say([k]);
-    else chime('default'); // not recorded yet: a short bell, and the sign on the screen flashes
+    else say([], { chime: 'default' }); // not recorded yet (v77: through the same way as the voice, e.g. as a call to the car): a short bell, and the sign on the screen flashes
   }, [roadLimit, pos]); // eslint-disable-line
   const shownLimit = nearAlert?.limit || roadLimit;
 

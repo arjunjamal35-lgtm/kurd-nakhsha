@@ -24,9 +24,10 @@ export default async function handler(req, res) {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), Math.min(32000, left));
       const r = await fetch(s, { method: 'POST', body: `data=${encodeURIComponent(QUERY)}`, headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'KurdNakhsha/1.0' }, signal: ctrl.signal });
-      clearTimeout(t);
-      if (!r.ok) continue;
-      const d = await r.json();
+      if (!r.ok) { clearTimeout(t); continue; }
+      // v77: the time limit also covers reading the answer (a slow body used to run until Vercel stopped the function)
+      const d = await r.json().finally(() => clearTimeout(t));
+      if (/error/i.test(d.remark || '')) continue; // a partial answer after an Overpass error is not kept for a day
       const items = [];
       for (const el of d.elements || []) {
         const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;

@@ -289,7 +289,7 @@ public class KnOffline extends Plugin {
             try {
                 android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
-                    wf = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KurdNakhsha:download");
+                    wf = wm.createWifiLock(android.os.Build.VERSION.SDK_INT >= 29 ? android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY : android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "KurdNakhsha:download"); // v78: HIGH_PERF does nothing on Android 14
                     wf.setReferenceCounted(false);
                     wf.acquire();
                 }
