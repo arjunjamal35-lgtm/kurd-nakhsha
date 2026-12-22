@@ -21,7 +21,7 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, voiceRouteNow, chime, setChimeOnly, setChimeAlways } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, chime, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
@@ -53,7 +53,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '75'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '76'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 15; // v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -109,6 +109,15 @@ function useStored(key, initial) {
 }
 
 const speak = (keys, enabled) => { if (enabled) say(keys); };
+
+// v74: where the voice goes in the Android app when the car is connected by Bluetooth
+const VOICE_OUTS = [
+  ['smart', 'خۆکار', 'کە گۆرانی لە مۆبایلەکەوە لێدەدەیت، وەک مۆسیقا دەچێت و گۆرانییەکە تەنها کز دەبێت. کە هیچ لێنادەیت (ئۆتۆمبێل لەسەر ڕادیۆ/FM)، وەک تەلەفون دەچێت، ئۆتۆمبێل ڕادیۆکە دەبڕێت و دەیبیستیت.'],
+  ['nav', 'وەک مۆسیقا', 'هەمیشە وەک مۆسیقای بلوتوس دەچێت و گۆرانی تەنها کز دەبێت. ئەگەر ئۆتۆمبێل لەسەر ڕادیۆ (FM) بێت، نایبیستیت.'],
+  ['call', 'وەک تەلەفون', 'هەمیشە وەک پەیوەندی تەلەفون دەچێت بۆ ئۆتۆمبێل: ڕادیۆ یان گۆرانی بۆ ماوەی ڕێنماییەکە دەوەستێت.'],
+  ['phone', 'لە مۆبایل', 'لە بڵندگۆی مۆبایلەکە خۆی دەوترێت، نەک لە ئۆتۆمبێل.'],
+];
+const OLD_VOICE_OUT = (() => { try { return JSON.parse(localStorage.getItem('kw-voice-out') || 'null') === 'auto' ? 'call' : 'smart'; } catch { return 'smart'; } })();
 
 /* ---------------- locations people send (WhatsApp, Google Maps, geo:, our own links) ---------------- */
 const SITE = 'https://kurdwaze-barzan.vercel.app';
@@ -700,7 +709,10 @@ function App() {
   const nextSound = () => { const n = SOUND_ORDER[(SOUND_ORDER.indexOf(soundMode) + 1) % SOUND_ORDER.length]; setSoundMode(n); flash(n === 'voice' ? 'دەنگی ڕێنمایی چالاکە' : n === 'both' ? 'قسە و زەنگ پێکەوە' : n === 'chime' ? 'تەنها زەنگ، بەبێ قسە' : 'دەنگ کوژایەوە'); };
   // v60: where the voice goes in the Android app with Bluetooth: 'nav' = like music, the radio/music only gets quieter (default);
   // 'auto' = as a phone call (for cars that only play the phone while the stereo is on the radio)
-  const [voiceOut, setVoiceOut] = useStored('kw-voice-out', 'nav');
+  // v74: new setting (new key, so the stored old default 'nav' does not stay): 'smart' (default) = as music while
+  // music plays from the phone, as a phone call when nothing plays (car on the radio); 'nav'; 'call'; 'phone'.
+  // Whoever had picked «وەک تەلەفون» before keeps it.
+  const [voiceOut, setVoiceOut] = useStored('kw-voice-out2', OLD_VOICE_OUT);
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
@@ -713,7 +725,27 @@ function App() {
   const [limitPulse, setLimitPulse] = useState(0);
   const KnAudio = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnAudio') ? nativePlugin('KnAudio') : null), []); // only in app 1.3+
   // v45: no setting any more — with Bluetooth the voice goes to the car as a call (heard over radio or music), without it on the phone
-  useEffect(() => { setVoiceRoute(KnAudio ? (voiceOut === 'auto' ? 'auto' : 'nav') : 'media', KnAudio); }, [KnAudio, voiceOut]);
+  useEffect(() => { setVoiceRoute(KnAudio ? (VOICE_OUTS.some(([k]) => k === voiceOut) ? voiceOut : 'smart') : 'media', KnAudio); }, [KnAudio, voiceOut]);
+  // v76: «خۆکار» (music playing -> as music, nothing playing -> as a call) needs an app that tells music apart (info.smart).
+  // The app 1.13 does not: there 'smart' goes as a phone call whenever Bluetooth is connected, and the menu shows it so.
+  const [smartApp, setSmartApp] = useState(false);
+  useEffect(() => { if (KnAudio) voiceDevice().then((i) => setSmartApp(!!i?.smart)).catch(() => {}); }, [KnAudio]);
+  const voiceOuts = smartApp ? VOICE_OUTS : VOICE_OUTS.filter(([k]) => k !== 'smart');
+  const shownOut = !smartApp && voiceOut === 'smart' ? 'call' : voiceOut;
+  // v74: plays one prompt where the voice goes now, and says where it went (for testing in the car)
+  const testVoice = async () => {
+    primeAudio();
+    const dev = await voiceDevice(true).catch(() => null);
+    const res = await say(['in_300', 'right'], { interrupt: true, force: true }).catch(() => null);
+    const car = dev?.btName ? ` (${dev.btName})` : '';
+    const r = res?.route;
+    if (r === 'call' && res.toCar === false) flash('ئۆتۆمبێلەکە وەک تەلەفون وەری نەگرت، بۆیە لە بڵندگۆی مۆبایل وترا', 'warn');
+    else if (r === 'call' || (r === 'auto' && dev?.bluetooth)) flash(`وەک تەلەفون نێردرا بۆ ئۆتۆمبێل${car}`);
+    else if (r === 'phone' || r === 'phoneauto') flash('لە بڵندگۆی مۆبایلەکە وترا');
+    else if (r === 'media' && dev?.bluetooth) flash(`وەک مۆسیقا نێردرا بۆ بلوتوس${car}. ئەگەر نەتبیست، «وەک تەلەفون» هەڵبژێرە`);
+    else if (r === 'media' || r === 'web') flash('لە مۆبایلەکە وترا (بلوتوس نەبەستراوە)');
+    else flash('دەنگی تاقیکردنەوە لێدرا');
+  };
   // v54: in the new Android app the phone itself speaks the trip while the screen is locked (KnNav).
   // While it holds the trip and the page is hidden, the page says nothing, so nothing is said twice.
   const KnNav = useMemo(() => (NATIVE && KnAudio && window.Capacitor.isPluginAvailable?.('KnNav') ? nativePlugin('KnNav') : null), [KnAudio]);
@@ -1871,8 +1903,7 @@ function App() {
     const bellOnly = soundMode === 'chime';
     const bellToo = soundMode === 'both';
     const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}) }; };
-    const vr = voiceRouteNow();
-    const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: vr === 'nav' ? 'media' : vr, along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
+    const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: nativeVoice(), along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
     // v66: the speed limits of the roads ahead (from the squares already fetched), so the speed warnings also work locked
     if (r.mode === 'car') {
       let limits = [];
@@ -1959,8 +1990,7 @@ function App() {
     try {
       await loadVoice(); // which sounds are recorded decides between the clips and Android's own voice
       const bellOnly = soundMode === 'chime';
-      const vr = voiceRouteNow();
-      const plan = { on: true, voice: vr === 'nav' ? 'media' : vr, tol: speedCfg?.tol ?? 5, warn: speedCfg?.warn !== false, announce: speedCfg?.announce !== false, limitSaid: limitSeen.current.said || 0 };
+      const plan = { on: true, voice: nativeVoice(), tol: speedCfg?.tol ?? 5, warn: speedCfg?.warn !== false, announce: speedCfg?.announce !== false, limitSaid: limitSeen.current.said || 0 };
       const sp = bellOnly ? {} : nativeShape(['speeding']);
       plan.speedingText = sp.text || '';
       // the reports, nearest first
@@ -2973,8 +3003,9 @@ function App() {
             </div>
             {KnAudio && (
               <div className="kw-setting kw-voice-out"><span><Waves size={19} /> دەنگ لە ئۆتۆمبێل (بلوتوس)</span>
-                <div className="kw-seg">{[['nav', 'وەک مۆسیقا'], ['auto', 'وەک تەلەفون']].map(([k, l]) => <button key={k} className={voiceOut === k ? 'on' : ''} onClick={() => setVoiceOut(k)}>{l}</button>)}</div>
-                <small>{voiceOut === 'nav' ? 'مۆسیقا یان ڕادیۆی بلوتوس تەنها کز دەبێت و ناوەستێت.' : 'ئەگەر ئۆتۆمبێلەکەت لەسەر ڕادیۆ (FM) بێت و دەنگی مۆبایل نەیەت، ئەمە هەڵبژێرە.'}</small>
+                <div className={`kw-seg ${voiceOuts.length > 3 ? 'kw-seg-4' : ''}`}>{voiceOuts.map(([k, l]) => <button key={k} className={shownOut === k ? 'on' : ''} onClick={() => setVoiceOut(k)}>{l}</button>)}</div>
+                <small>{(voiceOuts.find(([k]) => k === shownOut) || voiceOuts[0])[2]}</small>
+                <button className="kw-voice-test" onClick={testVoice}><Volume2 size={17} /> تاقیکردنەوەی دەنگ</button>
               </div>
             )}
             <button className="kw-setting" onClick={() => { setSavingFor('home'); setSheet('search'); }}><span><House size={19} /> گۆڕینی ماڵ</span><small>{places.home?.name || 'دیارینەکراوە'}</small></button>

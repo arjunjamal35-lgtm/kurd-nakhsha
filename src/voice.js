@@ -225,9 +225,38 @@ async function playKeys(keys, useTts) {
 /* ---------- Android app: where the voice goes (car on radio = send it as a phone call) ---------- */
 // v60: route 'nav' = Android's navigation sound (music/radio on Bluetooth only gets quieter, it is not cut
 // and the car does not show a phone call). 'auto' = the old way (Bluetooth -> phone call).
+// v74: 'smart' (new default) = with Bluetooth, navigation sound while music plays from the phone (the car is on
+// Bluetooth) and a phone call when nothing plays (the car may be on the radio, which ignores Bluetooth music);
+// 'call' = always a phone call with Bluetooth (same as the old 'auto'); 'phone' = the phone's own loudspeaker.
+// A car stereo on the radio (FM) does not play Bluetooth music, so 'nav' alone was silent there.
 let route = 'media', knAudio = null;
-export function setVoiceRoute(r, plugin) { route = r || 'media'; knAudio = plugin || null; }
-const toNative = (r, bt) => (r === 'nav' ? 'media' : r === 'auto' ? (bt ? 'call' : 'media') : r);
+export function setVoiceRoute(r, plugin) {
+  route = r || 'media'; knAudio = plugin || null;
+  if (knAudio) knInfo().catch(() => {}); // know early whether the installed app decides 'smart' itself
+}
+// what the page asks the Android player for: the app 1.13+ (info.smart) decides at the moment of speaking
+function toNative(r, info) {
+  const bt = !!info.bluetooth, smart = !!info.smart;
+  if (r === 'nav') return 'media';
+  if (r === 'phone') return smart ? 'phoneauto' : bt ? 'phone' : 'media';
+  if (r === 'smart') return smart ? 'smart' : bt ? 'call' : 'media';
+  if (r === 'call' || r === 'auto') return smart ? 'auto' : bt ? 'call' : 'media';
+  return 'media';
+}
+// v74: the same for the plan KnNav speaks with the screen locked (it decides at the moment of speaking)
+export function nativeVoice() {
+  const smart = !!(nativeInfo && nativeInfo.smart);
+  if (route === 'nav') return 'media';
+  if (route === 'phone') return smart ? 'phoneauto' : 'phone';
+  if (route === 'smart') return smart ? 'smart' : 'auto';
+  return 'auto';
+}
+// v74: the last answer of the app about the sound (Bluetooth connected, the car's name), for the test button
+export async function voiceDevice(fresh = false) {
+  if (!knAudio) return null;
+  if (fresh) nativeInfo = null;
+  return knInfo();
+}
 // v60: "bell only": every prompt becomes just its bell, no words
 let chimeOnly = false;
 export function setChimeOnly(on) { chimeOnly = !!on; }
@@ -341,23 +370,23 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
     if (route !== 'media' && knAudio) {
       const info = await knInfo();
       if (info.items) {
-        const r = toNative(route, info.bluetooth);
+        const r = toNative(route, info);
         const items = await nativeItems(keys, bell, useTts, !!info.tts);
         if (gen !== generation || (valid && !valid())) return;
-        if (items) { try { await Promise.resolve(knAudio.play({ items, route: r })); return; } catch { /* fall back to the web player */ } }
+        if (items) { try { const res = await Promise.resolve(knAudio.play({ items, route: r })); return { route: r, ...(res || {}) }; } catch { /* fall back to the web player */ } }
       }
     }
     if (route !== 'media' && knAudio && !(nativeInfo && nativeInfo.items)) {
       // v45 'auto': Bluetooth connected (car on radio or music) -> sent as a call so it is always heard; no Bluetooth -> normal player on the phone
-      let r = route;
-      if (r === 'nav') r = 'media';
+      let r = route === 'nav' ? 'media' : route === 'phone' ? 'phone' : 'auto';
       if (r === 'auto') { try { const i = await Promise.resolve(knAudio.info()); r = i && i.bluetooth === false ? 'media' : 'call'; } catch { r = 'call'; } }
       const urls = r !== 'media' ? nativeUrls(keys, bell) : null;
-      if (urls) { try { await Promise.resolve(knAudio.play({ urls, route: r })); return; } catch { /* fall back to the normal player */ } }
+      if (urls) { try { await Promise.resolve(knAudio.play({ urls, route: r })); return { route: r }; } catch { /* fall back to the normal player */ } }
     }
     if (bell) await chime(bell);
     if (gen !== generation) return;
     await playKeys(keys, useTts);
+    return { route: 'web' };
   };
   // whatever happens inside, the queue moves on after 20 s, so one stuck prompt can't silence the rest of the trip
   const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, 20000))]);
@@ -367,7 +396,7 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
 
 // unlock audio on iOS/Android: call from a tap
 export function primeAudio() {
-  try { audioCtx(); } catch { /* no web audio */ }
+  try { audioCtx(); idleLater(); } catch { /* no web audio */ }
   if (!audio) return;
   audio.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
   audio.play().catch(() => {});
@@ -377,8 +406,17 @@ export function primeAudio() {
 let ctx = null;
 function audioCtx() {
   if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (C) ctx = new C(); }
+  clearTimeout(idleTimer);
   if (ctx?.state === 'suspended') ctx.resume().catch(() => {});
   return ctx;
+}
+// v74: in the Android app, a running sound engine counts as "music playing" for Android, and the 'smart'
+// choice would then think the car is on Bluetooth music. So it is put to sleep when it has nothing to play.
+let idleTimer = null;
+function idleLater() {
+  if (!knAudio) return; // the website keeps it awake (some phones need a tap to wake it again)
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { try { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); } catch { /* ignore */ } }, 1500);
 }
 // Loud, distinctive alert sounds (generated, no file). They go through a compressor so they are
 // as loud as the phone allows without crackling, and use 2–3 kHz tones that cut through engine/road noise.
@@ -405,8 +443,9 @@ function tone(c, t, f, dur, type, vol) {
   o.connect(g).connect(out(c));
   o.start(t); o.stop(t + dur + 0.02);
 }
-export function chime(kind = 'default') {
-  const c = audioCtx(); if (!c) return Promise.resolve();
+export async function chime(kind = 'default') {
+  const c = audioCtx(); if (!c) return;
+  if (c.state === 'suspended') { try { await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 400))]); } catch { /* ignore */ } }
   const t0 = c.currentTime + 0.03;
   let end = 0;
   if (kind === 'camera') {
@@ -425,12 +464,13 @@ export function chime(kind = 'default') {
     tone(c, t0, 1046, 0.18, 'triangle', 0.8); tone(c, t0 + 0.2, 1568, 0.28, 'triangle', 0.8);
     end = 0.5;
   }
-  return new Promise((r) => setTimeout(r, end * 1000 + 120));
+  await new Promise((r) => setTimeout(r, end * 1000 + 120));
+  idleLater();
 }
-export function unlockChime() { audioCtx(); }
+export function unlockChime() { audioCtx(); idleLater(); }
 // coming back to the app (after a call, another app, screen off): wake the sound up again
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { try { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); } catch { /* ignore */ } }
+    if (document.visibilityState === 'visible' && !knAudio) { try { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); } catch { /* ignore */ } }
   });
 }

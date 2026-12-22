@@ -680,6 +680,7 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-style-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 700; }
 .kw-style-row > span { display: flex; align-items: center; gap: 8px; } .kw-style-row > span svg { color: var(--blue); }
 .kw-voice-out small { flex-basis: 100%; max-width: none; white-space: normal; line-height: 1.6; }
+.kw-voice-test { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--blue); font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; }
 
 @media (min-width: 900px) {
   .kw-topbar { left: 16px; right: auto; width: 380px; top: 16px; }
