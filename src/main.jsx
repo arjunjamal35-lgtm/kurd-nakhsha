@@ -12,6 +12,7 @@ import {
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
+import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms } from './voicefix.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
 // v61: the offline-map part of the menu is a separate file. With no internet it could not be fetched if the
@@ -55,7 +56,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '86'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '87'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 19; // v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -316,9 +317,10 @@ function rankPlaces(all, q, lat, lon) {
         else if (qw.some((w) => n.includes(w))) m = Math.max(m, 1);
       } }
     const km = haversine([lat, lon], x.pos) / 1000;
-    return m * 2 + (x.isCat ? 3 : 0) + (x.imp || 0) - Math.log10(1 + km);
+    return m * 2 + (x.isCat ? 3 : 0) + (x.imp || 0) - Math.log10(1 + km) - (km > 300 ? 3 : 0); // v87: far away comes last
   };
-  return out.map((x) => ({ ...x, address: x.alt && !x.address.includes(x.alt) ? [x.alt, x.address].filter(Boolean).join(' · ') : x.address, _s: score(x) }))
+  // v87: Kuwait is inside the search box around Iraq: its places are not shown (a Kurdish word heard badly found one there)
+  return out.filter((x) => !(x.pos[0] < 29.95 && x.pos[1] > 46.55)).map((x) => ({ ...x, address: x.alt && !x.address.includes(x.alt) ? [x.alt, x.address].filter(Boolean).join(' · ') : x.address, _s: score(x) }))
     .sort((a, b) => b._s - a._s).slice(0, 15);
 }
 
@@ -1588,6 +1590,7 @@ function App() {
   const [sttOn, setSttOn] = useState(false);
   useEffect(() => { fetch('/api/stt').then((r) => (r.ok ? r.json() : {})).then((d) => setSttOn(!!d.on)).catch(() => {}); }, []);
   const recRef = useRef(null);
+  const [voiceHeard, setVoiceHeard] = useState(null); // v87: { heard, q, sug: [{ name }] } after a voice search
   const browserVoice = () => {
     if (!SR) { flash('ئەم مۆبایلە گەڕانی دەنگی پشتگیری ناکات', 'err'); return; }
     const rec = new SR();
@@ -1614,10 +1617,21 @@ function App() {
       const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
       setSearching(true);
       try {
-        const r = await fetch('/api/stt', { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob });
+        const mineNames = userTerms([places.home?.name, places.work?.name, ...favs.map((f) => f.name), ...recents.map((x) => x.name)].filter((x) => x && x !== '…'), 20);
+        const r = await fetch(`/api/stt?t=${encodeURIComponent(JSON.stringify(mineNames))}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob });
         if (r.status === 501 || r.status === 404) { setListening(false); setSearching(false); return browserVoice(); } // not set up yet
         const d = await r.json();
-        if (d.text) setQuery(d.text);
+        if (d.text) {
+          // v87: Latin letters ("Ber derdki sere") become Sorani ones, "take me to …" words go, and a name that sounds
+          // almost the same as a known one (the person's own places, the towns of the Region) is searched instead
+          const heard = d.text.trim();
+          let q = cleanHeard(isLatinOnly(heard) ? latinToSorani(heard) : heard);
+          let sug = closeNames(q, [...mineNames, ...PLACE_TERMS]);
+          if (sug[0] && sug[0].s >= 0.8) { q = sug[0].name; sug = sug.slice(1); }
+          const shown = cleanHeard(heard);
+          setVoiceHeard({ heard: shown, q, sug: [...(shown !== q && q.length ? [{ name: isLatinOnly(heard) ? cleanHeard(latinToSorani(heard)) : shown }] : []), ...sug].filter((x, i, a) => x.name && x.name !== q && a.findIndex((y) => y.name === x.name) === i).slice(0, 3) });
+          setQuery(q || heard);
+        }
         else flash(r.ok ? 'هیچ وشەیەک نەناسرایەوە، دووبارە هەوڵ بدەرەوە'
           : r.status === 429 ? 'زۆر گەڕانی دەنگیت کرد، کەمێکی تر هەوڵ بدەرەوە'
           : r.status === 402 ? 'خولەکەکانی گەڕانی دەنگی ئەم مانگە تەواو بوون'
@@ -3082,11 +3096,20 @@ function App() {
         <div className="kw-full">
           <div className="kw-full-head">
             <button className="kw-icon" onClick={() => { setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
-            <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
+            <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => { setQuery(e.target.value); setVoiceHeard(null); }} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
               {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label={listening ? 'تەواوبوونی قسەکردن' : 'گەڕانی دەنگی'}><Mic size={18} /></button> : null}
             </div>
           </div>
           <div className="kw-full-body">
+            {voiceHeard && query === voiceHeard.q && (
+              <div className="kw-heard">
+                <small>{voiceHeard.heard && voiceHeard.heard !== voiceHeard.q ? `بیستم: «${voiceHeard.heard}»` : 'ئەوەی بیستم'}</small>
+                {voiceHeard.sug.length > 0 && <small>یان مەبەستت ئەمە بوو؟</small>}
+                <div className="kw-heard-chips">
+                  {voiceHeard.sug.map((x) => <button key={x.name} onClick={() => { setVoiceHeard({ ...voiceHeard, q: x.name, sug: [{ name: voiceHeard.q }, ...voiceHeard.sug.filter((y) => y.name !== x.name)] }); setQuery(x.name); }}>{x.name}</button>)}
+                </div>
+              </div>
+            )}
             {results.map((r) => (
               <button key={r.id} className="kw-row" onClick={() => openPlace(r)}>
                 <span className="kw-row-ic pin">{r.mine ? <Clock size={18} /> : r.emoji ? <span style={{ fontSize: 17 }}>{r.emoji}</span> : <MapPin size={18} />}</span>

@@ -771,3 +771,9 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-blind-help small { line-height: 1.8; white-space: normal; max-width: none; overflow: visible; }
 .kw-vib-list { margin: 0; padding: 0 18px 0 0; font-size: 13px; line-height: 1.9; }
 .kw-blind-help .kw-ghost { margin-top: 4px; height: 46px; justify-content: center; }
+
+/* v87: what the voice search heard, and names that sound almost the same */
+.kw-heard { display: flex; flex-direction: column; gap: 4px; padding: 8px 14px 10px; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }
+.kw-heard small { color: var(--muted, #8a94a6); font-size: 12px; }
+.kw-heard-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-heard-chips button { border: 1px solid var(--line, rgba(255,255,255,.14)); background: var(--card, rgba(255,255,255,.06)); color: inherit; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13.5px; cursor: pointer; }

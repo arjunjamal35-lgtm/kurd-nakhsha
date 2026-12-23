@@ -5,6 +5,7 @@ import { allowed, tooMany } from './_guard.js';
 //   GOOGLE_STT_KEY     = the whole Google service-account JSON key (Chirp 2, ckb-IQ; needs Google billing)
 // optional: ELEVENLABS_STT_MODEL (default scribe_v2)
 import { createSign } from 'node:crypto';
+import { PLACE_TERMS, KIND_TERMS, userTerms } from '../src/voicefix.js';
 
 const REGION = 'asia-southeast1';
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -37,28 +38,59 @@ async function readBody(req) {
   return Buffer.concat(chunks);
 }
 
-// v86: ElevenLabs Scribe. Kurdish is asked for by its code; if ElevenLabs refuses the code, the next one is tried.
-async function elevenLabs(apiKey, audio, type) {
+// v86: ElevenLabs Scribe. v87: told which names to expect (keyterms: the person's own places first, then the
+// towns and places of the Region), no filler words, no randomness. If ElevenLabs refuses a request (400/422),
+// a simpler one is tried; the one that worked is remembered while this server instance lives.
+// v87: ElevenLabs writes Kurdish in Latin letters ("Ber derdki sere"): first ask for Central Kurdish (ckb), and have the
+// text rewritten in Sorani letters (transcript_edit: 30% more, billed as at least 10 s). Without that the app turns Latin
+// letters into Sorani itself.
+const EDIT = 'This is a short spoken search for a place in the Kurdistan Region of Iraq, in Central Kurdish (Sorani). '
+  + 'Write it in Sorani Kurdish Arabic script only, never Latin letters, e.g. «بەردەرکی سەرا», «پارکی ئازادی», «نەخۆشخانەی ڕزگاری». '
+  + 'Keep the words that were said; correct place names to their usual Sorani spelling. Output only the text.';
+const ATTEMPTS = [
+  { lang: 'ckb', extras: true, edit: true }, { lang: 'kur', extras: true, edit: true }, { lang: 'kur', extras: true },
+  { lang: 'kur' }, { lang: 'ckb' }, { lang: '' },
+];
+let goodAttempt = 0;
+async function elevenLabs(apiKey, audio, type, mine) {
   const model = process.env.ELEVENLABS_STT_MODEL || 'scribe_v2';
   const ext = /mp4|m4a|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : /wav/.test(type) ? 'wav' : 'webm';
+  const terms = userTerms([...mine, ...PLACE_TERMS, ...KIND_TERMS], 100); // more than 100 costs a 20 s minimum per search
   let last = '';
-  for (const lang of ['kur', 'ckb', '']) {
+  for (let i = goodAttempt; i < ATTEMPTS.length; i++) {
+    const a = ATTEMPTS[i];
     const form = new FormData();
     form.append('model_id', model);
-    if (lang) form.append('language_code', lang);
+    if (a.lang) form.append('language_code', a.lang);
     form.append('tag_audio_events', 'false');
+    if (a.extras) {
+      form.append('no_verbatim', 'true');
+      form.append('timestamps_granularity', 'none');
+      form.append('temperature', '0');
+      form.append('seed', '7');
+      for (const t of terms) form.append('keyterms', t);
+    }
+    if (a.edit) form.append('transcript_edit', EDIT);
     form.append('file', new Blob([audio], { type: type || 'audio/webm' }), `search.${ext}`);
     const r = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
       method: 'POST', headers: { 'xi-api-key': apiKey }, body: form, signal: AbortSignal.timeout(25000),
     });
     const d = await r.json().catch(() => ({}));
-    if (r.ok) return { text: String(d.text || '').trim(), lang: d.language_code || lang };
+    if (r.ok) {
+      goodAttempt = i;
+      const raw = String(d.text || '').trim();
+      const ed = typeof d.edited_transcript === 'string' ? d.edited_transcript : d.edited_transcript?.text || '';
+      // the rewritten text is used only when it is in Sorani letters and not much longer than what was said
+      const good = ed && /[\u0600-\u06FF]/.test(ed) && ed.length <= Math.max(60, raw.length * 2.5);
+      return { text: (good ? ed : raw).trim(), raw, lang: d.language_code || a.lang };
+    }
     const msg = typeof d.detail === 'string' ? d.detail : d.detail?.message || d.detail?.status || JSON.stringify(d.detail || d).slice(0, 200);
     last = `elevenlabs ${r.status}: ${msg}`;
-    // only a refused request (400/422, most likely the language code) is worth another try;
+    // only a refused request (400/422: a setting or the language code) is worth a simpler try;
     // a wrong key, no credits left or a busy server is not
-    if (!(r.status === 400 || r.status === 422)) { const e = new Error(last); e.status = r.status; throw e; }
+    if (!(r.status === 400 || r.status === 403 || r.status === 422)) { const e = new Error(last); e.status = r.status; throw e; }
   }
+  goodAttempt = 0;
   throw new Error(last);
 }
 
@@ -79,7 +111,11 @@ export default async function handler(req, res) {
     const audio = await readBody(req);
     if (audio.length < 1000) return res.status(400).json({ error: 'empty' });
     if (eleven) {
-      try { return res.status(200).json(await elevenLabs(eleven, audio, String(req.headers['content-type'] || ''))); }
+      // v87: the person's own place names (home, work, favourites, recent places), sent by the app as ?t=["…"]
+      let mine = [];
+      try { const t = new URL(req.url, 'http://x').searchParams.get('t'); if (t && t.length < 4000) mine = JSON.parse(t); } catch { mine = []; }
+      if (!Array.isArray(mine)) mine = [];
+      try { return res.status(200).json(await elevenLabs(eleven, audio, String(req.headers['content-type'] || ''), userTerms(mine.map(String), 20))); }
       catch (e) {
         const st = e.status === 402 || /quota|credit/i.test(e.message) ? 402 : e.status === 401 ? 401 : e.status === 429 ? 429 : 502;
         if (!google) return res.status(st).json({ error: e.message });
