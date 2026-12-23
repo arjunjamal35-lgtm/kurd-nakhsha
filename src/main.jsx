@@ -24,13 +24,13 @@ import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
-import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions } from './blind.js';
+import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate } from './blind.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.16'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.17'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -55,10 +55,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '83'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '84'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 18; // v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 19; // v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -1477,6 +1477,12 @@ function App() {
     if (!A?.getInfo) { setApkMine({ version: '?', build: 0 }); return; } // very old app: no way to ask, so it is older than 1.3
     Promise.resolve(A.getInfo()).then((i) => setApkMine({ version: String(i?.version || '?'), build: +i?.build || 0 })).catch(() => setApkMine({ version: '?', build: 0 }));
   }, []);
+  // v84: app 1.17+ (build 19): vibrations through Android itself (KnNav.vibrate); a browser keeps navigator.vibrate
+  useEffect(() => {
+    if (!KnNav || !apkMine || apkMine.build < 19) { setNativeVibrate(null); return; }
+    setNativeVibrate((pattern) => { try { Promise.resolve(KnNav.vibrate({ pattern })).catch(() => {}); } catch { /* old app */ } });
+    return () => setNativeVibrate(null);
+  }, [KnNav, apkMine]);
   // v67: closing the update bar only hides it for a while; it comes back every 6 hours until the app is updated
   const [apkSnooze, setApkSnooze] = useStored('kw-apk-snooze', 0); // when the bar was last closed
   const APK_REMIND = 6 * 3600e3;
@@ -1708,7 +1714,8 @@ function App() {
   const testVibration = () => {
     primeAudio();
     const tell = (t) => { flash(t, 'warn'); say([`txt:${t}`], { interrupt: true, force: true }); };
-    if (NATIVE && apkMine && apkMine.build < 18) { tell('بۆ لەرینەوە ئەپی 1.16 دامەزرێنە'); return; }
+    if (NATIVE && apkMine && apkMine.build < 19) { tell('بۆ لەرینەوە ئەپی 1.17 دامەزرێنە'); return; }
+    if (NATIVE && KnNav && !canVibrate()) { tell('لەرینەوەی ئەپەکە هێشتا ئامادە نییە، ئەپەکە دابخە و بیکەرەوە'); return; }
     if (!canVibrate()) { tell('ئەم مۆبایلە یان وێبگەڕە لەرینەوە پشتگیری ناکات'); return; }
     const order = [VIB.left, VIB.right, VIB.off, VIB.ok, VIB.arrive];
     if (!buzz(order[0])) { tell('مۆبایلەکە ڕێگەی بە لەرینەوە نەدا. لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە'); return; }

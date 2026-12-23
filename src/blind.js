@@ -105,21 +105,26 @@ export function vibFor(keys) {
   if (k === 'straight' || /^roundabout/.test(k)) return VIB.straight;
   return null;
 }
+// v84: inside the Android app (1.17+) the vibration goes through Android itself (KnNav.vibrate), as the app's
+// web view can say "done" and still not vibrate. In a browser it is navigator.vibrate.
+let nativeVib = null;
+export function setNativeVibrate(fn) { nativeVib = typeof fn === 'function' ? fn : null; }
+const webVib = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 // A new vibration cuts off the one still running, so they wait for each other (with a short gap between them).
 let busyUntil = 0;
 export function buzz(pattern) {
-  if (!pattern || !pattern.length || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
+  if (!pattern || !pattern.length || (!nativeVib && !webVib())) return false;
   const now = Date.now();
   const len = pattern.reduce((a, b) => a + b, 0);
   const at = Math.max(now, busyUntil);
   if (at - now > 6000) return; // far behind: drop it rather than vibrate for something long gone
   busyUntil = at + len + 300;
-  const go = () => { try { return navigator.vibrate(pattern) !== false; } catch { return false; } };
+  const go = () => { try { if (nativeVib) { nativeVib(pattern); return true; } return navigator.vibrate(pattern) !== false; } catch { return false; } };
   if (at <= now) return go(); // v83: false when the phone refused it
   setTimeout(go, at - now);
   return true;
 }
-export const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+export const canVibrate = () => !!nativeVib || webVib();
 
 /* ---------- crossings on a walking route ---------- */
 // The places on the route where another road or path meets it (from the router's intersections),

@@ -145,6 +145,21 @@ public class KnNav extends Plugin {
     }
 
     /** stop() : the trip ended. */
+    /** v84: the page's vibrations in the «نابینا» mode go through Android itself (the app's web view may ignore them). */
+    @PluginMethod
+    public void vibrate(PluginCall call) {
+        final long[] p = longs(call.getArray("pattern"));
+        boolean ok = false;
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            ok = v != null && v.hasVibrator();
+        } catch (Exception ignored) { }
+        if (ok && p.length > 0) main.post(() -> buzz(p));
+        JSObject r = new JSObject();
+        r.put("ok", ok);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void stop(PluginCall call) {
         synchronized (lock) { disarm(); }
