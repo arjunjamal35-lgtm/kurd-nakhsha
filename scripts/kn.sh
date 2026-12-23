@@ -139,6 +139,10 @@ voices_mode() {
   mkdir -p "$VDIR" || die "ناتوانم فۆڵدەری public/voice دروست بکەم"
   # the names the app knows: every phrase in VOICE-LIST.txt, plus the speed limits
   KEYS="$(sed -n 's/^\([a-z0-9_]\{1,\}\)\.mp3[[:space:]].*/\1/p' "$VDIR/VOICE-LIST.txt" 2>/dev/null)"
+  # v82: also every phrase the app itself knows (src/voice.js), so new voices (for example the «نابینا» mode's) are taken
+  # even when the phone still has an older VOICE-LIST.txt
+  KEYS="$KEYS
+$(grep -oE "\['[a-z0-9_]+', '" "$REPO/src/voice.js" 2>/dev/null | sed -E "s/^\['([a-z0-9_]+)'.*/\1/")"
   for n in $LIMITS; do KEYS="$KEYS
 limit_$n"; done
   declare -A PICK=()
