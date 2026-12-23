@@ -190,13 +190,18 @@ function playUrl(url, token) {
   });
 }
 
+// v90: Kurdish text for an Arabic voice (ک ی ێ ە ۆ ڵ ڕ ڤ -> ك ي ي ه و ل ر ف)
+const AR_MAP = { 'ک': 'ك', 'ی': 'ي', 'ێ': 'ي', 'ە': 'ه', 'ۆ': 'و', 'ڵ': 'ل', 'ڕ': 'ر', 'ڤ': 'ف' };
+export const arText = (t) => String(t || '').replace(/[کیێەۆڵڕڤ]/g, (c) => AR_MAP[c]);
 function tts(text, token) {
   return new Promise((res) => {
     if (token !== queueToken || !('speechSynthesis' in window)) return res();
     const u = new SpeechSynthesisUtterance(text);
     const voices = speechSynthesis.getVoices();
-    const v = voices.find((x) => /^(ckb|ku)/i.test(x.lang)) || voices.find((x) => /^fa/i.test(x.lang)) || voices.find((x) => /^ar/i.test(x.lang));
-    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ar';
+    // v90: Kurdish first, then Arabic (Iraq first), and Persian only when there is no Arabic voice (the user asked)
+    const v = voices.find((x) => /^(ckb|ku)/i.test(x.lang)) || voices.find((x) => /^ar[-_]IQ/i.test(x.lang)) || voices.find((x) => /^ar/i.test(x.lang)) || voices.find((x) => /^fa/i.test(x.lang));
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ar-IQ';
+    if (!/^(ckb|ku|fa)/i.test(u.lang)) u.text = arText(text); // an Arabic voice skips the Kurdish-only letters: give it the nearest Arabic ones
     u.onend = res; u.onerror = res;
     speechSynthesis.speak(u);
     setTimeout(res, Math.min(30000, Math.max(8000, text.length * 110))); // v85: a long sentence is not cut by the next one

@@ -126,6 +126,9 @@ export function buzz(pattern) {
   return true;
 }
 export const canVibrate = () => !!nativeVib || webVib();
+// v90: the vibration test starts fresh, so its first pulse runs inside the tap itself (some browsers want that)
+export function resetBuzz() { busyUntil = 0; }
+export const isIOS = () => typeof navigator !== 'undefined' && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 /* ---------- crossings on a walking route ---------- */
 // The places on the route where another road or path meets it (from the router's intersections),

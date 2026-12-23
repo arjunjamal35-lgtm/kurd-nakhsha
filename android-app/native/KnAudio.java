@@ -112,7 +112,8 @@ public class KnAudio extends Plugin {
         try {
             tts = new TextToSpeech(getContext(), status -> {
                 if (status != TextToSpeech.SUCCESS) return;
-                for (String tag : new String[] { "ckb-IQ", "ckb", "ku", "fa-IR", "ar-IQ", "ar" }) {
+                // v90: Arabic before Persian (the user asked for it); the Kurdish letters are turned into Arabic ones for it (arText)
+                for (String tag : new String[] { "ckb-IQ", "ckb", "ku", "ar-IQ", "ar-SA", "ar", "fa-IR" }) {
                     try {
                         int ok = tts.isLanguageAvailable(Locale.forLanguageTag(tag));
                         if (ok >= TextToSpeech.LANG_AVAILABLE) { tts.setLanguage(Locale.forLanguageTag(tag)); ttsLang = tag; return; }
@@ -120,6 +121,26 @@ public class KnAudio extends Plugin {
                 }
             });
         } catch (Exception ignored) { }
+    }
+    /** v90: Kurdish text for an Arabic voice: the Kurdish-only letters become the nearest Arabic ones, so they are read, not skipped. */
+    static String arText(String t) {
+        if (t == null) return "";
+        StringBuilder b = new StringBuilder(t.length());
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            switch (c) {
+                case '\u06A9': b.append('\u0643'); break; // ک -> ك
+                case '\u06CC': b.append('\u064A'); break; // ی -> ي
+                case '\u06CE': b.append('\u064A'); break; // ێ -> ي
+                case '\u06D5': b.append('\u0647'); break; // ە -> ه
+                case '\u06C6': b.append('\u0648'); break; // ۆ -> و
+                case '\u06B5': b.append('\u0644'); break; // ڵ -> ل
+                case '\u0695': b.append('\u0631'); break; // ڕ -> ر
+                case '\u06A4': b.append('\u0641'); break; // ڤ -> ف
+                default: b.append(c);
+            }
+        }
+        return b.toString();
     }
     @Override
     protected void handleOnDestroy() {
@@ -447,7 +468,9 @@ public class KnAudio extends Plugin {
                     @Override public void onDone(String u) { if (id.equals(u)) main.post(() -> playNext(list, i + 1, route, call)); }
                     @Override public void onError(String u) { if (id.equals(u)) main.post(() -> playNext(list, i + 1, route, call)); }
                 });
-                tts.speak((String) list.get(i)[1], TextToSpeech.QUEUE_FLUSH, null, id);
+                String said = (String) list.get(i)[1];
+                if (ttsLang.startsWith("ar")) said = arText(said);
+                tts.speak(said, TextToSpeech.QUEUE_FLUSH, null, id);
             } catch (Exception e) {
                 playNext(list, i + 1, route, call);
             }
