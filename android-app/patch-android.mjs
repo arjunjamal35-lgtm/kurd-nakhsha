@@ -109,6 +109,7 @@ writeFileSync(`${javaDir}/MainActivity.java`, `package com.barzan.kurdnakhsha;
 
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 
@@ -125,6 +126,13 @@ public class MainActivity extends BridgeActivity {
                 getBridge().getWebView().setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
             }
         } catch (Throwable ignored) { }
+    }
+
+    // v89: the «نابینا» mode: two quick presses of a volume button ask "where am I?" / repeat (see KnNav.handleKey)
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        try { if (KnNav.handleKey(this, e)) return true; } catch (Throwable ignored) { }
+        return super.dispatchKeyEvent(e);
     }
 
     // v73: when the screen is locked or another app is opened, keep the map page's timers running, so its own

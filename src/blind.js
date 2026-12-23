@@ -97,7 +97,8 @@ export function vibFor(keys) {
   if (k === 'uturn' || k === 'clock_6') return VIB.uturn;
   if (k === 'on_path' || k === 'back_on_path') return VIB.ok;
   if (k === 'off_path' || k === 'rerouting') return VIB.off;
-  if (k === 'junction') return VIB.junction;
+  if (k === 'junction' || k === 'b_crossing') return VIB.junction;
+  if (k === 'b_signals') return VIB.hazard; // v89: traffic lights: the stronger warning
   if (k === 'b_near' || k === 'arrive_soon') return VIB.near;
   if (k === 'b_arrive' || k === 'arrive') return VIB.arrive;
   if (/^alert_/.test(k)) return VIB.hazard;

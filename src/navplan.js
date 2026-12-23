@@ -53,10 +53,13 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     const turns = steps.slice(1).map((st) => st.along);
     for (let k = 1; k * blind.okEvery < total - 30; k++) {
       const a = k * blind.okEvery;
-      if (turns.some((t) => Math.abs(t - a) < 30) || (route.junctions || []).some((j) => Math.abs(j - a) < 20)) continue;
+      if (turns.some((t) => Math.abs(t - a) < 30) || (route.junctions || []).some((j) => Math.abs(j - a) < 20) || (route.crossings || []).some((c) => Math.abs(c.at - a) < 20)) continue;
       add({ id: `ok:${k}`, at: a, until: 25, keys: ['on_path'] });
     }
-    for (const j of route.junctions || []) add({ id: `j:${j}`, at: Math.max(0, j - 15), until: 12, keys: ['junction'] });
+    // v89: pedestrian crossings and traffic lights (said instead of a crossing road at the same spot)
+    const xs = route.crossings || [];
+    for (const c of xs) add({ id: `x:${c.at}`, at: Math.max(0, c.at - 15), until: 12, keys: [c.kind === 'signals' ? 'b_signals' : 'b_crossing'] });
+    for (const j of route.junctions || []) if (!xs.some((c) => Math.abs(c.at - j) < 15)) add({ id: `j:${j}`, at: Math.max(0, j - 15), until: 12, keys: ['junction'] });
   }
   const hazards = [];
   let lastBump = -1e9;

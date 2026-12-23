@@ -12,7 +12,7 @@ import {
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
-import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms } from './voicefix.js';
+import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms, pickIndex, PICK_WORDS } from './voicefix.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
 // v61: the offline-map part of the menu is a separate file. With no internet it could not be fetched if the
@@ -31,7 +31,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.17'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.18'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -56,10 +56,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '87'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '89'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 19; // v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 20; // v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -435,6 +435,35 @@ async function fetchNearby(cat, p) {
     const addr = [t['addr:street'], t['addr:city']].filter(Boolean).join('، ');
     return { id: `c${el.type[0]}${el.id}`, name: osmName(t) || cat.label, address: addr || cat.label, pos: [la, lo], emoji: cat.emoji };
   }).filter(Boolean).sort((a, b) => haversine(p, a.pos) - haversine(p, b.pos)).slice(0, 40);
+}
+// v89: the «نابینا» mode: pedestrian crossings and traffic lights on the walking route (OpenStreetMap), each with
+// how far along the route it is. The route is cut in pieces of about 500 m, each piece asked with its own small box.
+async function fetchCrossings(r) {
+  const boxes = [];
+  const pad = 0.00025; // ≈ 25 m
+  for (let a = 0; a < r.distance && boxes.length < 40; a += 500) {
+    let s = 90, w = 180, n = -90, e = -180;
+    for (let d = a; d <= Math.min(r.distance, a + 500); d += 25) { const { p } = pointAlong(r.coords, r.cum, d); s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
+    boxes.push(`${(s - pad).toFixed(5)},${(w - pad).toFixed(5)},${(n + pad).toFixed(5)},${(e + pad).toFixed(5)}`);
+  }
+  if (!boxes.length) return [];
+  const q = `[out:json][timeout:20];(${boxes.map((b) => `node["highway"~"^(crossing|traffic_signals)$"](${b});`).join('')});out 600;`;
+  if (q.length > 3900) return [];
+  const d = await overpass(q);
+  const out = [];
+  for (const el of d.elements || []) {
+    if (el.lat == null) continue;
+    const sn = snapToLine([el.lat, el.lon], r.coords, r.cum);
+    if (sn.dist > 12 || sn.along < 5 || sn.along > r.distance - 10) continue;
+    const t = el.tags || {};
+    const signals = t.highway === 'traffic_signals' || /traffic_signals/.test(t.crossing || '') || t['crossing:signals'] === 'yes' || t.crossing_ref === 'pelican' || t.crossing_ref === 'toucan';
+    out.push({ at: Math.round(sn.along), kind: signals ? 'signals' : 'crossing' });
+  }
+  out.sort((a, b) => a.at - b.at);
+  // one crossing for each spot (a crossing usually has a node on each side of the road): traffic lights win
+  const merged = [];
+  for (const c of out) { const last = merged[merged.length - 1]; if (last && c.at - last.at < 20) { if (c.kind === 'signals') last.kind = 'signals'; continue; } merged.push(c); }
+  return merged;
 }
 // v46: places of one kind close to the road still ahead (500 m on either side), nearest along the road first
 async function fetchAlongRoute(cat, coords, cum, fromAlong) {
@@ -1346,6 +1375,7 @@ function App() {
   demoRef.current = demo;
   const lastFixT = useRef({ p: null, t: 0, v: 0 });
   const lastMoveAt = useRef(Date.now());
+  const gpsAcc = useRef(null); // v88: accuracy of the last GPS fix, in metres
   const handleFix = useCallback((p, gpsHeading, gpsSpeed) => {
     const prev = lastFix.current;
     if (gpsSpeed == null || isNaN(gpsSpeed)) { // some phones never report speed: work it out from the last fixes
@@ -1397,6 +1427,7 @@ function App() {
         if (!loc) return;
         setGpsState('ok');
         lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
+        gpsAcc.current = loc.accuracy ?? null; // v88: how exact this fix is (the blind mode trusts only exact ones)
         if (loc.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([loc.latitude, loc.longitude], loc.bearing, loc.speed);
       }); } catch (e) { started = Promise.reject(e); }
@@ -1413,6 +1444,7 @@ function App() {
         setGpsState('ok');
         // a very rough fix (tunnel, between tall buildings) would throw the car off the route: wait for a better one
         lastFixAt.current = Date.now(); gpsLostSaid.current = false; // the GPS answered: not lost (even if this fix is rough)
+        gpsAcc.current = p.coords.accuracy ?? null;
         if (p.coords.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([p.coords.latitude, p.coords.longitude], p.coords.heading, p.coords.speed);
       },
@@ -1488,6 +1520,22 @@ function App() {
     setNativeVibrate((pattern) => { try { Promise.resolve(KnNav.vibrate({ pattern })).catch(() => {}); } catch { /* old app */ } });
     return () => setNativeVibrate(null);
   }, [KnNav, apkMine]);
+  // v89 (app 1.18): the «نابینا» mode: two quick presses of volume down = «لە کوێم؟», of volume up = say the next step again
+  const volRef = useRef({});
+  useEffect(() => {
+    if (!KnNav || !apkMine || apkMine.build < 20) return;
+    const on = mode === 'blind';
+    try { Promise.resolve(KnNav.volumeKeys({ on })).catch(() => {}); } catch { /* old app */ }
+    if (!on) return;
+    let h = null;
+    try {
+      h = KnNav.addListener('volumekey', (e) => {
+        if (document.visibilityState !== 'visible') return;
+        if (e?.key === 'down') volRef.current.where?.(); else if (e?.key === 'up') volRef.current.repeat?.();
+      });
+    } catch { h = null; }
+    return () => { Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {}); try { Promise.resolve(KnNav.volumeKeys({ on: false })).catch(() => {}); } catch { /* ignore */ } };
+  }, [KnNav, apkMine, mode]);
   // v67: closing the update bar only hides it for a while; it comes back every 6 hours until the app is updated
   const [apkSnooze, setApkSnooze] = useStored('kw-apk-snooze', 0); // when the bar was last closed
   const APK_REMIND = 6 * 3600e3;
@@ -1595,7 +1643,7 @@ function App() {
     if (!SR) { flash('ئەم مۆبایلە گەڕانی دەنگی پشتگیری ناکات', 'err'); return; }
     const rec = new SR();
     rec.lang = 'ckb-IQ'; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e) => { setQuery(e.results[0][0].transcript); setSheet('search'); };
+    rec.onresult = (e) => { const t = e.results[0][0].transcript; if (voicePick(t)) return; setQuery(t); setSheet('search'); }; // v89: «یەکەم»…
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
     setListening(true); setSheet('search');
@@ -1617,10 +1665,12 @@ function App() {
       const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
       setSearching(true);
       try {
-        const mineNames = userTerms([places.home?.name, places.work?.name, ...favs.map((f) => f.name), ...recents.map((x) => x.name)].filter((x) => x && x !== '…'), 20);
+        const picking = mode === 'blind' && lastRead.current.list.length && Date.now() - lastRead.current.at < 120000;
+        const mineNames = userTerms([...(picking ? PICK_WORDS : []), places.home?.name, places.work?.name, ...favs.map((f) => f.name), ...recents.map((x) => x.name)].filter((x) => x && x !== '…'), 20);
         const r = await fetch(`/api/stt?t=${encodeURIComponent(JSON.stringify(mineNames))}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob });
         if (r.status === 501 || r.status === 404) { setListening(false); setSearching(false); return browserVoice(); } // not set up yet
         const d = await r.json();
+        if (d.text && voicePick(d.text)) { setListening(false); setSearching(false); return; } // v89: «یەکەم»…
         if (d.text) {
           // v87: Latin letters ("Ber derdki sere") become Sorani ones, "take me to …" words go, and a name that sounds
           // almost the same as a known one (the person's own places, the towns of the Region) is searched instead
@@ -1728,7 +1778,7 @@ function App() {
   /* ----- v82: the «نابینا» (blind) walking mode ----- */
   const chooseMode = (k) => {
     setMode(k);
-    if (k === 'blind') { startCompass().catch(() => {}); primeAudio(); flash('دۆخی نابینا چالاک کرا'); say(['txt:دۆخی نابینا چالاک کرا'], { interrupt: true, force: true }); }
+    if (k === 'blind') { startCompass().catch(() => {}); primeAudio(); flash('دۆخی نابینا چالاک کرا'); say(['txt:دۆخی نابینا چالاک کرا', ...(NATIVE && apkMine?.build >= 20 ? ['vol_help'] : [])], { interrupt: true, force: true }); }
   };
   // v83: the vibration test says why when the phone can't vibrate (shown and spoken, as a blind person sees no message)
   const testVibration = () => {
@@ -1743,7 +1793,19 @@ function App() {
     flash('ئەگەر هیچت هەست پێ نەکرد، لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە، و دۆخی بێدەنگی تەواو (Do Not Disturb) بکوژێنەوە');
   };
   const blindAnnounce = useRef(0); // the person asked to search in the blind mode: the results are read out
-  const blindFresh = () => ({ offN: 0, offWarned: false, offWarnAt: 0, lastSay: 0, badHead: 0, lastClockAt: 0, stopArm: 0 });
+  const lastRead = useRef({ at: 0, list: [] }); // v89: the places just read out, to pick one by voice («یەکەم»…)
+  // v89: a heard answer that picks one of the places just read out: opens it (returns true), or asks again
+  const voicePick = (heard) => {
+    const L = lastRead.current;
+    if (mode !== 'blind' || !L.list.length || Date.now() - L.at > 120000) return false;
+    const i = pickIndex(heard);
+    if (i < 0) return false;
+    if (!L.list[i]) { say(['pick_again'], { interrupt: true, force: true }); return true; }
+    lastRead.current = { at: 0, list: [] };
+    openPlace(L.list[i]);
+    return true;
+  };
+  const blindFresh = () => ({ offN: 0, weakSaid: false, offWarned: false, offWarnAt: 0, lastSay: 0, badHead: 0, lastClockAt: 0, stopArm: 0 });
   const blindRef = useRef(blindFresh());
   const posRef = useRef(null); posRef.current = pos;
   const speedRef = useRef(0); speedRef.current = speed;
@@ -1786,7 +1848,8 @@ function App() {
     if (!face && !withDemo) { const c = await compassSoon(1200); if (c != null) face = { deg: c, from: 'compass' }; }
     if (navNow.current?.route !== route) return;
     if (withDemo && !face) face = { deg: bearing(route.coords[0], pointAlong(route.coords, route.cum, 15).p), from: 'walk' };
-    if (at && !(face && sayClock(route, at, face, { hint: true }))) blindSay(['no_compass']);
+    if (!at) blindSay(['wait_gps']); // v88: said, not silent
+    else if (!(face && sayClock(route, at, face, { hint: true }))) blindSay(['no_compass']);
     const first = route.steps[1];
     if (!first || first.maneuver?.type === 'arrive') return;
     const t = matchingClip(first.along);
@@ -1836,7 +1899,7 @@ function App() {
     await startCompass().catch(() => false);
     const r = navNow.current?.route;
     const at = posRef.current;
-    if (!r || !at) { flash('سەرەتا شوێنێک هەڵبژێرە و ڕێنیشاندان دەست پێ بکە', 'warn'); return; }
+    if (!r || !at) { flash(!r ? 'سەرەتا شوێنێک هەڵبژێرە و ڕێنیشاندان دەست پێ بکە' : 'چاوەڕێی GPS بە', 'warn'); say([!r ? 'no_trip' : 'wait_gps'], { interrupt: true, force: true }); return; } // v88: also spoken
     let face = facingNow();
     if (!face) { const c = await compassSoon(1200); if (c != null) face = { deg: c, from: 'compass' }; }
     stopVoice();
@@ -1845,14 +1908,17 @@ function App() {
   // says the next instruction again
   const repeatNext = () => {
     primeAudio();
-    if (!navInfo) return;
+    if (!navInfo) { say(['no_trip'], { interrupt: true, force: true }); return; } // v88: spoken, not silent
     const st = nav.route.steps[nav.stepIdx];
     stopVoice();
     if (!st) return;
     if (st.maneuver?.type === 'arrive') { say(['b_near'], { force: true }); return; }
     const t = matchingClip(navInfo.toNext);
-    blindSay([...(t && navInfo.toNext > 20 ? [distKey(t)] : []), ...maneuverKeys(st)], { force: true });
+    // v88: a distance with no recorded clip (e.g. 70 m) is read by the phone's voice, so the distance is never left out
+    const dist = navInfo.toNext <= 20 ? [] : t ? [distKey(t)] : [`txt:پاش ${spokenDist(navInfo.toNext)}`];
+    blindSay([...dist, ...maneuverKeys(st)], { force: true });
   };
+  volRef.current = { where: () => whereAmI(), repeat: () => repeatNext() };
   // stop needs two taps in this mode, so a touch by mistake does not end the trip
   const blindStop = () => {
     const B = blindRef.current;
@@ -1899,9 +1965,11 @@ function App() {
     if (mode !== 'blind' || sheet !== 'search' || searching || !blindAnnounce.current || Date.now() - blindAnnounce.current > 90000 || query.trim().length < 2) return;
     const t = setTimeout(() => {
       blindAnnounce.current = 0;
-      if (!results.length) { say(['txt:هیچ شوێنێک نەدۆزرایەوە'], { interrupt: true, force: true }); return; }
-      const top = results.slice(0, 3).map((x) => `${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ');
-      say([`txt:${results.length} ئەنجام دۆزرایەوە. ${top}`], { interrupt: true, force: true });
+      if (!results.length) { say([`txt:بۆ ${query.trim()} هیچ شوێنێک نەدۆزرایەوە`], { interrupt: true, force: true }); return; } // v88: says what was searched (a voice search may have heard it wrong)
+      const list = results.slice(0, 3);
+      const top = list.map((x, i) => `${PICK_WORDS[i]}: ${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ');
+      lastRead.current = { at: Date.now(), list };
+      say([`txt:بۆ ${query.trim()}، ${results.length} ئەنجام دۆزرایەوە. ${top}`, ...(sttOn || SR ? ['pick_hint'] : [])], { interrupt: true, force: true });
     }, 700);
     return () => clearTimeout(t);
   }, [results, searching, query]); // eslint-disable-line
@@ -1997,7 +2065,15 @@ function App() {
     // v82: blind mode: a warning (voice, the way back on the clock face, a strong vibration) already at 14 m off the path
     // after two fixes, and "back on the path" when the person is on it again; the new route still comes at 25 m
     const B = blindRef.current;
+    // v88: a rough GPS fix (between tall buildings) can put the person 20–60 m beside the path: in the blind mode
+    // such a fix neither warns "off the path" nor counts toward a new route, and the person hears once that the GPS is weak
+    const rough = r.blind && !demo && gpsAcc.current != null && gpsAcc.current > Math.max(cfg.warn + 6, 20);
     if (r.blind && !demo) {
+      if (rough) {
+        if (!B.weakSaid && Date.now() - nav.startedAt > 5000) { B.weakSaid = true; blindSay(['gps_weak']); }
+      } else if (gpsAcc.current != null && gpsAcc.current < 15) B.weakSaid = false;
+    }
+    if (r.blind && !demo && !rough) {
       if (snap.dist > cfg.warn) {
         B.offN++;
         if (B.offN >= 2 && !B.offWarned && Date.now() - B.offWarnAt > 15000) {
@@ -2012,7 +2088,7 @@ function App() {
         if (B.offWarned && snap.dist < cfg.warn * 0.6) { B.offWarned = false; blindSay(['back_on_path']); }
       }
     }
-    if (snap.dist > cfg.offRoute && !demo) {
+    if (snap.dist > cfg.offRoute && !demo && !rough) {
       const off = nav.offCount + 1;
       if (off >= 3 && Date.now() - lastReroute.current > 12000) {
         lastReroute.current = Date.now();
@@ -2020,7 +2096,7 @@ function App() {
         // v74: the new route only replaces the route it was asked for (a late answer can't land on a newer trip),
         // the km already driven are kept for the trip log, and after a failure it waits a minute before trying again
         fetchRoutes(pos, r.coords[r.coords.length - 1], modeKey(r), r.truck ? 'truck' : vehicle, (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5)))
-          .then((rs) => { rerouteFails.current = 0; if (r.blind) { B.offWarned = false; B.offN = 0; } setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); })
+          .then((rs) => { rerouteFails.current = 0; if (r.blind) { B.offWarned = false; B.offN = 0; setTimeout(() => { if (navNow.current?.route !== rs[0]) return; const face = facingNow(true); if (face && posRef.current) sayClock(rs[0], posRef.current, face); }, 1800); } setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); })
           .catch(() => { lastReroute.current = Date.now() + 48000; if (!rerouteFails.current++) flash('ڕێگای نوێ نەدۆزرایەوە — ئینتەرنێت بپشکنە', 'err'); });
       }
       setNav((n) => n && { ...n, offCount: off, offDist: snap.dist });
@@ -2059,15 +2135,23 @@ function App() {
     // v82: blind mode: crossings, "you are on the right path" every 80 m, and the way to turn when walking the wrong way
     if (r.blind && !B.offWarned) {
       const now = Date.now();
+      // v89: a pedestrian crossing or traffic lights 15 m ahead (said instead of "a crossing road" at the same spot)
+      for (const c of r.crossings || []) {
+        if (c.at < snap.along + 3) continue;
+        if (c.at - snap.along > 15) break;
+        const id = `x:${c.at}`;
+        if (!spoken.current[id]) { spoken.current[id] = 1; tell([c.kind === 'signals' ? 'b_signals' : 'b_crossing']); }
+      }
       for (const j of r.junctions || []) {
         if (j < snap.along + 3) continue;
         if (j - snap.along > 15) break;
         const id = `j:${j}`;
+        if ((r.crossings || []).some((c) => Math.abs(c.at - j) < 15)) { spoken.current[id] = 1; continue; }
         if (!spoken.current[id]) { spoken.current[id] = 1; if (toNext > 10) tell(['junction']); }
       }
       const k = Math.floor(snap.along / cfg.okEvery), a = k * cfg.okEvery;
       if (k >= 1 && !spoken.current[`ok:${k}`] && snap.along - a <= 25 && a < r.distance - 30
-        && !r.steps.slice(1).some((st) => Math.abs(st.along - a) < 30) && !(r.junctions || []).some((j) => Math.abs(j - a) < 20)) {
+        && !r.steps.slice(1).some((st) => Math.abs(st.along - a) < 30) && !(r.junctions || []).some((j) => Math.abs(j - a) < 20) && !(r.crossings || []).some((c) => Math.abs(c.at - a) < 20)) {
         spoken.current[`ok:${k}`] = 1;
         if (now - B.lastSay > 8000) tell(['on_path']);
       }
@@ -2219,7 +2303,12 @@ function App() {
     const vib = (p) => (r.blind ? { vib: vibFor(p.keys) || [] } : {});
     const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default', ...vib(p) }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}), ...vib(p) }; };
     const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: nativeVoice(), along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
-    if (r.blind) Object.assign(plan, { vibOff: VIB.off, vibArrive: VIB.arrive });
+    if (r.blind) {
+      Object.assign(plan, { vibOff: VIB.off, vibArrive: VIB.arrive });
+      // v89 (app 1.18): a rough fix with the screen locked: no "off the route", and "the GPS is weak" once
+      const w = bellOnly ? {} : nativeShape(['gps_weak']);
+      Object.assign(plan, { maxAcc: Math.max(cfg.warn + 6, 20), weakKeys: w.keys || [], weakText: w.text || '' });
+    }
     // v66: the speed limits of the roads ahead (from the squares already fetched), so the speed warnings also work locked
     if (r.mode === 'car') {
       let limits = [];
@@ -2231,7 +2320,7 @@ function App() {
     }
     if (withRoute) {
       plan.coords = r.coords;
-      const keys = bellOnly ? [] : ['arrive', 'rerouting', 'speeding', ...LIMIT_CLIPS.map((v) => `limit_${v}`), ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
+      const keys = bellOnly ? [] : ['arrive', 'rerouting', 'speeding', ...(r.blind ? ['gps_weak', 'b_crossing', 'b_signals', 'junction', 'on_path'] : []), ...LIMIT_CLIPS.map((v) => `limit_${v}`), ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
       plan.clips = await nativeClips(keys);
       if (navNow.current?.route !== r) return; // the route changed while the clips were read
     }
@@ -2246,6 +2335,16 @@ function App() {
     } catch { navArmed.current = false; }
   };
   const sendPlanRef = useRef(sendNavPlan); sendPlanRef.current = sendNavPlan;
+  // v89: the «نابینا» mode: crossings and traffic lights of the walking route, fetched once for each route
+  useEffect(() => {
+    const r = nav?.route;
+    if (!r?.blind || r.crossings || r.xTried) return;
+    r.xTried = true;
+    fetchCrossings(r).then((list) => {
+      r.crossings = list;
+      if (navNow.current?.route === r && KnNav && pageQuiet()) sendPlanRef.current(false); // the phone speaks them too while locked
+    }).catch(() => { r.crossings = []; });
+  }, [nav?.route]); // eslint-disable-line
   useEffect(() => {
     if (!KnNav) return;
     if (nav && voiceOn && !demo) { sendPlanRef.current(true); return; }
@@ -3353,7 +3452,7 @@ function App() {
             </div>
             {mode === 'blind' && (
               <div className="kw-setting kw-blind-help"><span><Accessibility size={19} /> دۆخی نابینا</span>
-                <small>ڕێگای پیادە بە دەنگ و لەرینەوە. لە کاتی ڕۆیشتندا: «لە کوێم؟» ناوی شەقام و نزیکترین شوێن دەڵێت، «ڕێگاکە لە کوێیە؟» بە قیبلەنوما ئاڕاستەکە بە کاتژمێر دەڵێت (١٢ = ڕاست لە پێشت، ٣ = لای ڕاست، ٩ = لای چەپ)، و «وەستان» پێویستی بە دوو دەستلێدانە.</small>
+                <small>ڕێگای پیادە بە دەنگ و لەرینەوە. لە کاتی ڕۆیشتندا: «لە کوێم؟» ناوی شەقام و نزیکترین شوێن دەڵێت، «ڕێگاکە لە کوێیە؟» بە قیبلەنوما ئاڕاستەکە بە کاتژمێر دەڵێت (١٢ = ڕاست لە پێشت، ٣ = لای ڕاست، ٩ = لای چەپ)، و «وەستان» پێویستی بە دوو دەستلێدانە. دوای خوێندنەوەی ئەنجامی گەڕان، مایکەکە دابگرە و بڵێ «یەکەم»، «دووەم» یان «سێیەم».{NATIVE && apkMine?.build >= 20 ? ' دوو جار دوگمەی کەمکردنەوەی دەنگ: «لە کوێم؟»، دوو جار دوگمەی زیادکردنی دەنگ: دووبارەکردنەوەی ڕێنمایی.' : ''}</small>
                 {canVibrate() ? (
                   <>
                     <ul className="kw-vib-list">{VIB_HELP.map(([a, b]) => <li key={b}><b>{a}</b>: {b}</li>)}</ul>

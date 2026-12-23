@@ -10,6 +10,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.media.AudioManager;
+import android.view.KeyEvent;
 import android.util.Base64;
 
 import androidx.core.content.ContextCompat;
@@ -95,6 +97,18 @@ public class KnNav extends Plugin {
     private int offCount;
     private boolean offSaid, arrived;
     private long[] vibOff = new long[0], vibArrive = new long[0]; // v82: the «نابینا» mode's vibrations for these two
+    // v89: the «نابینا» mode: a fix less exact than maxAcc metres (between tall buildings) neither counts as off the
+    // route nor moves along it; weakText is said once ("the GPS is weak") until an exact fix comes again
+    private double maxAcc = 0;
+    private String weakText = "";
+    private String[] weakKeys = new String[0];
+    private boolean weakSaid;
+    // v89: the volume buttons (see MainActivity), handed to the page
+    private static KnNav self;
+    private static boolean volOn;        // the page asked for the buttons (the «نابینا» mode is on)
+    private static int volPending;        // a first press waiting to see if a second one follows (key code, 0 = none)
+    private static long volAt;
+    private static Runnable volRun;
 
     // v66: speed limits of the roads ahead on the route (from the page), so the speed warnings also work locked
     private double[] limFrom = new double[0], limTo = new double[0];
@@ -123,6 +137,48 @@ public class KnNav extends Plugin {
         @Override public void onProviderEnabled(String p) { }
         @Override public void onProviderDisabled(String p) { }
     };
+
+    @Override
+    public void load() { self = this; }
+
+    /** v89: volumeKeys({ on }) : while on, two quick presses of a volume button go to the page ("volumekey"),
+     *  and one press still changes the volume (a moment later, once it is clear that no second press follows). */
+    @PluginMethod
+    public void volumeKeys(PluginCall call) {
+        volOn = Boolean.TRUE.equals(call.getBoolean("on", false));
+        JSObject r = new JSObject(); r.put("on", volOn); call.resolve(r);
+    }
+
+    /** v89: called by MainActivity for every key; true = handled here. Only while the app is on screen. */
+    static boolean handleKey(android.app.Activity act, KeyEvent e) {
+        int code = e.getKeyCode();
+        if (!volOn || self == null || (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN)) return false;
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+        if (e.getRepeatCount() > 0) return true; // a button held down: nothing more
+        final KnNav k = self;
+        long t = System.currentTimeMillis();
+        if (volPending == code && t - volAt < 500) {
+            k.main.removeCallbacks(volRun);
+            volPending = 0;
+            JSObject d = new JSObject(); d.put("key", code == KeyEvent.KEYCODE_VOLUME_UP ? "up" : "down");
+            k.notifyListeners("volumekey", d);
+            return true;
+        }
+        if (volPending != 0) { k.main.removeCallbacks(volRun); volRun.run(); } // the other button: the first press was a single one
+        volPending = code; volAt = t;
+        final android.app.Activity a = act;
+        volRun = () -> {
+            int c = volPending; volPending = 0;
+            if (c == 0) return;
+            try {
+                AudioManager am = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+                am.adjustSuggestedStreamVolume(c == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI);
+            } catch (Throwable ignored) { }
+        };
+        k.main.postDelayed(volRun, 500);
+        return true;
+    }
 
     /* ---------------- from the page ---------------- */
 
@@ -246,6 +302,12 @@ public class KnNav extends Plugin {
         arriveDist = p.optDouble("arrive", foot ? 15 : 35);
         voiceRoute = p.optString("voice", "auto").replaceAll("[^a-z]", "");
         if (voiceRoute.isEmpty()) voiceRoute = "auto";
+        maxAcc = Math.max(0, p.optDouble("maxAcc", 0));
+        weakText = p.optString("weakText", "");
+        JSONArray wk = p.optJSONArray("weakKeys");
+        weakKeys = new String[wk == null ? 0 : Math.min(4, wk.length())];
+        for (int i = 0; i < weakKeys.length; i++) weakKeys[i] = wk.optString(i, "");
+        if (newRoute) weakSaid = false;
         if (p.has("along")) {
             double a = p.getDouble("along");
             // v74: a plan for the same route never moves the car back (the page can be behind while the screen is locked)
@@ -447,7 +509,7 @@ public class KnNav extends Plugin {
         List<Prompt> out;
         double sp = l.hasSpeed() ? l.getSpeed() : -1;
         synchronized (lock) {
-            if (armed) out = step(l.getLatitude(), l.getLongitude(), sp);
+            if (armed) out = step(l.getLatitude(), l.getLongitude(), sp, l.hasAccuracy() ? l.getAccuracy() : -1);
             else if (watchOn) out = freeStep(l.getLatitude(), l.getLongitude(), sp, l.hasBearing() ? l.getBearing() : Double.NaN, now());
             else out = new ArrayList<>();
         }
@@ -596,7 +658,9 @@ public class KnNav extends Plugin {
     /* ---------------- where we are on the route, and what to say ---------------- */
 
     /** Moves along the route to (la, lo) and returns the prompts due now (in the order to say them). */
-    List<Prompt> step(double la, double lo, double speed) {
+    List<Prompt> step(double la, double lo, double speed) { return step(la, lo, speed, -1); }
+
+    List<Prompt> step(double la, double lo, double speed, double acc) {
         List<Prompt> due = new ArrayList<>();
         if (!armed || lat.length < 2) return due;
         // v78: the speed first (also after arriving, so a parked car does not keep the phone awake), and worked out
@@ -612,6 +676,15 @@ public class KnNav extends Plugin {
         if (arrived) return due;
         double[] s = snap(la, lo);
         double d = s[0], a = s[1];
+        // v89: a rough fix in the «نابینا» mode: no "off the route", and no progress from a fix beside the path
+        if (maxAcc > 0 && acc > maxAcc) {
+            if (!weakSaid && (!weakText.isEmpty() || weakKeys.length > 0)) {
+                weakSaid = true;
+                Prompt p = new Prompt(); p.id = "weak"; p.keys = weakKeys; p.text = weakText; p.chime = "";
+                due.add(p);
+            }
+            if (d > offRoute * 0.6) return due;
+        } else if (acc >= 0 && acc < 15) weakSaid = false;
         if (d > offRoute) {
             if (++offCount >= 3 && !offSaid) {
                 offSaid = true;

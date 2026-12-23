@@ -120,3 +120,17 @@ export function latinToSorani(text) {
     return out.replace(/ا$/, 'ا').replace(/ە+/g, 'ە');
   }).join(' ').trim();
 }
+
+// v89: the «نابینا» mode: "یەکەم / دووەم / سێیەم" (or 1, 2, 3; also as ElevenLabs writes them in Latin) picks one
+// of the places that were just read out. Only a short answer counts, so a search for "سێ شەقام" is still a search.
+const PICKS = [
+  /^(?:ئەوەی\s+)?(?:یەکەم(?:ین)?|یەک|١|1|yekem(?:in)?|yek|yekê|first|one)(?:\s+یان)?$/i,
+  /^(?:ئەوەی\s+)?(?:دووەم(?:ین)?|دوەم|دوو|٢|2|duwem|dûyem|duyem|duem|dû|du|second|two)$/i,
+  /^(?:ئەوەی\s+)?(?:سێیەم(?:ین)?|سێهەم|سێ|٣|3|sêyem|seyem|sêhem|sê|se|third|three)$/i,
+];
+export const PICK_WORDS = ['یەکەم', 'دووەم', 'سێیەم'];
+export function pickIndex(text) {
+  const t = cleanHeard(String(text || '')).replace(/[.,،]/g, '').trim();
+  if (!t || t.split(' ').length > 2) return -1;
+  return PICKS.findIndex((re) => re.test(t));
+}
