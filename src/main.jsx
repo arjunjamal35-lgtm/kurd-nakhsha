@@ -55,7 +55,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '82'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '83'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 18; // v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1704,6 +1704,17 @@ function App() {
     setMode(k);
     if (k === 'blind') { startCompass().catch(() => {}); primeAudio(); flash('دۆخی نابینا چالاک کرا'); say(['txt:دۆخی نابینا چالاک کرا'], { interrupt: true, force: true }); }
   };
+  // v83: the vibration test says why when the phone can't vibrate (shown and spoken, as a blind person sees no message)
+  const testVibration = () => {
+    primeAudio();
+    const tell = (t) => { flash(t, 'warn'); say([`txt:${t}`], { interrupt: true, force: true }); };
+    if (NATIVE && apkMine && apkMine.build < 18) { tell('بۆ لەرینەوە ئەپی 1.16 دامەزرێنە'); return; }
+    if (!canVibrate()) { tell('ئەم مۆبایلە یان وێبگەڕە لەرینەوە پشتگیری ناکات'); return; }
+    const order = [VIB.left, VIB.right, VIB.off, VIB.ok, VIB.arrive];
+    if (!buzz(order[0])) { tell('مۆبایلەکە ڕێگەی بە لەرینەوە نەدا. لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە'); return; }
+    order.slice(1).forEach((v) => buzz(v));
+    flash('ئەگەر هیچت هەست پێ نەکرد، لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە، و دۆخی بێدەنگی تەواو (Do Not Disturb) بکوژێنەوە');
+  };
   const blindAnnounce = useRef(0); // the person asked to search in the blind mode: the results are read out
   const blindFresh = () => ({ offN: 0, offWarned: false, offWarnAt: 0, lastSay: 0, badHead: 0, lastClockAt: 0, stopArm: 0 });
   const blindRef = useRef(blindFresh());
@@ -3310,7 +3321,7 @@ function App() {
                 {canVibrate() ? (
                   <>
                     <ul className="kw-vib-list">{VIB_HELP.map(([a, b]) => <li key={b}><b>{a}</b>: {b}</li>)}</ul>
-                    <button className="kw-ghost" onClick={() => { const order = [VIB.left, VIB.right, VIB.off, VIB.ok, VIB.arrive]; let t = 0; order.forEach((v) => { setTimeout(() => buzz(v), t); t += v.reduce((a, b) => a + b, 0) + 900; }); }}>تاقیکردنەوەی لەرینەوە</button>
+                    <button className="kw-ghost" onClick={testVibration}>تاقیکردنەوەی لەرینەوە</button>
                   </>
                 ) : <small>ئەم مۆبایلە یان وێبگەڕە لەرینەوە پشتگیری ناکات (بۆ نموونە ئایفۆن)، تەنها دەنگ هەیە.</small>}
               </div>

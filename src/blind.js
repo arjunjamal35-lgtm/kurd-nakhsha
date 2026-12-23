@@ -108,14 +108,16 @@ export function vibFor(keys) {
 // A new vibration cuts off the one still running, so they wait for each other (with a short gap between them).
 let busyUntil = 0;
 export function buzz(pattern) {
-  if (!pattern || !pattern.length || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  if (!pattern || !pattern.length || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
   const now = Date.now();
   const len = pattern.reduce((a, b) => a + b, 0);
   const at = Math.max(now, busyUntil);
   if (at - now > 6000) return; // far behind: drop it rather than vibrate for something long gone
   busyUntil = at + len + 300;
-  const go = () => { try { navigator.vibrate(pattern); } catch { /* no vibration */ } };
-  if (at <= now) go(); else setTimeout(go, at - now);
+  const go = () => { try { return navigator.vibrate(pattern) !== false; } catch { return false; } };
+  if (at <= now) return go(); // v83: false when the phone refused it
+  setTimeout(go, at - now);
+  return true;
 }
 export const canVibrate = () => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 
