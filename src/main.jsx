@@ -55,7 +55,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '84'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '85'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 19; // v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -709,11 +709,14 @@ function cleanSteps(steps, coords, cum, mode) {
   for (let i = 1; i < steps.length; i++) {
     const s = steps[i];
     const t = s.maneuver?.type, m = s.maneuver?.modifier;
+    // v85: Valhalla (trucks, other ways, offline) also sends the moment of leaving a roundabout: the exit was
+    // already said with the roundabout itself, so this would be a second, wrong "turn right"
+    if (t === 'exit roundabout' || t === 'exit rotary') continue;
     if (t !== 'arrive') {
       // real turn angle measured on the route itself
       const turn = angleDiff(headingAt(coords, cum, s.along - 35, 25), headingAt(coords, cum, s.along + 35, 25));
       // "continue / new name / keep straight" with no real bend: nothing to say
-      if ((t === 'new name' || t === 'continue' || t === 'notification' || (t === 'turn' && m === 'straight')) && Math.abs(turn) < 25) continue;
+      if ((t === 'new name' || t === 'continue' || t === 'notification' || t === 'use lane' || (t === 'turn' && m === 'straight')) && Math.abs(turn) < 25) continue;
       if ((t === 'fork' || t === 'merge') && Math.abs(turn) < 12 && (m === 'straight' || !m)) continue;
       // forks and ramps that came without a side: take the side from the road shape itself
       if (['fork', 'on ramp', 'off ramp', 'end of road'].includes(t) && !/left|right/.test(m || '') && Math.abs(turn) >= 8) {
@@ -1356,7 +1359,7 @@ function App() {
     if ((h == null || isNaN(h)) && prev && haversine(prev, p) > 4) h = bearing(prev, p);
     if (h != null && !isNaN(h)) setHeading(h);
     setSpeed(Math.round(gpsSpeed * 3.6));
-    if (gpsSpeed * 3.6 >= 5) lastMoveAt.current = Date.now(); // v74: also at a steady speed (cruise control), not only when the number changes
+    if (gpsSpeed * 3.6 >= (navNow.current?.route?.mode === 'foot' ? 2 : 5)) lastMoveAt.current = Date.now(); // v85: walking counts too. v74: also at a steady speed (cruise control), not only when the number changes
     if (!prev || haversine(prev, p) > 1.5) lastFix.current = p;
     setPos(p);
   }, []);
@@ -1444,7 +1447,7 @@ function App() {
     try { localStorage.setItem('kw-last-pos', JSON.stringify([+pos[0].toFixed(4), +pos[1].toFixed(4)])); } catch { /* ignore */ }
   }, [pos]);
 
-  useEffect(() => { if (speed >= 5) lastMoveAt.current = Date.now(); }, [speed]);
+  useEffect(() => { if (speed >= (navNow.current?.route?.mode === 'foot' ? 2 : 5)) lastMoveAt.current = Date.now(); }, [speed]);
   const navNow = useRef(null); navNow.current = nav;
   useEffect(() => {
     if (!BgGeo) return;
@@ -1863,7 +1866,7 @@ function App() {
       if (t && toNext > cfgOf(route).near * 1.3 && toNext <= (route.mode === 'car' ? 1050 : 350)) {
         say([distKey(t), ...maneuverKeys(first)]);
         spoken.current[key + 'f'] = 1;
-        if (t <= 150) spoken.current[key + 'n'] = 1; // already told, don't repeat right away
+        if (t <= 150 && route.mode === 'car') spoken.current[key + 'n'] = 1; // already told, don't repeat right away (v85: car only)
       }
     }, 1400);
   };
@@ -2026,7 +2029,7 @@ function App() {
       if (t && toNext <= t + 12) {
         spoken.current[key + 'f'] = 1;
         tell([distKey(t), ...maneuverKeys(next)]);
-        if (t <= 150 && !r.blind) spoken.current[key + 'n'] = 1; // v82: in the blind mode the turn is said again at the turn itself
+        if (t <= 150 && r.mode === 'car') spoken.current[key + 'n'] = 1; // v85: on foot (and blind) the turn is said again at the turn itself: 100 m is more than a minute of walking
       }
     }
     if (!isArrive && toNext <= cfg.near && !spoken.current[key + 'n']) {

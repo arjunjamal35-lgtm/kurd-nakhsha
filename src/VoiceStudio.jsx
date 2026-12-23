@@ -41,7 +41,7 @@ export default function VoiceStudio({ onClose, flash }) {
         setRecKey(null); recRef.current = null; refresh();
       };
       recRef.current = rec; setRecKey(key); rec.start();
-      setTimeout(() => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); }, 6000);
+      setTimeout(() => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); }, 9000); // v85: long sentences need more than 6 s
     } catch { flash('مۆڵەتی مایکرۆفۆن بدە', 'err'); }
   };
   const stopRec = () => { if (recRef.current?.state === 'recording') recRef.current.stop(); };

@@ -192,7 +192,7 @@ function tts(text, token) {
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'ar';
     u.onend = res; u.onerror = res;
     speechSynthesis.speak(u);
-    setTimeout(res, 8000);
+    setTimeout(res, Math.min(30000, Math.max(8000, text.length * 110))); // v85: a long sentence is not cut by the next one
   });
 }
 

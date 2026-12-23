@@ -37,7 +37,7 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < (blind ? 40 : 200);
     // first prompt: "after 300 m, turn left" (only while still more than 1.6 × near from the turn)
     if (t && t + 12 > near * 1.6) {
-      add({ id: key + 'f', at: next.along - (t + 12), until: t + 12 - near * 1.6, keys: [distKey(t), ...maneuverKeys(next)], covers: t <= 150 && !blind ? [key + 'n'] : [] });
+      add({ id: key + 'f', at: next.along - (t + 12), until: t + 12 - near * 1.6, keys: [distKey(t), ...maneuverKeys(next)], covers: t <= 150 && route.mode === 'car' ? [key + 'n'] : [] });
     }
     // at the turn: "turn left" (…"then turn right" when the next turn follows within 200 m)
     add({
