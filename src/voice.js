@@ -33,8 +33,24 @@ export const PHRASES = [
   { group: 'سنووری خێرایی', items: [
     ['limit_20', 'سنووری خێرایی ٢٠'], ['limit_30', 'سنووری خێرایی ٣٠'], ['limit_40', 'سنووری خێرایی ٤٠'], ['limit_50', 'سنووری خێرایی ٥٠'], ['limit_60', 'سنووری خێرایی ٦٠'], ['limit_70', 'سنووری خێرایی ٧٠'], ['limit_80', 'سنووری خێرایی ٨٠'], ['limit_90', 'سنووری خێرایی ٩٠'], ['limit_100', 'سنووری خێرایی ١٠٠'], ['limit_110', 'سنووری خێرایی ١١٠'], ['limit_120', 'سنووری خێرایی ١٢٠'],
   ] },
+  // v82: the «نابینا» (blind) walking mode: where the path is on the clock face, and its own prompts
+  { group: 'نابینا', items: [
+    ['clock_12', 'ڕێگاکە ڕاست لە پێشتەوەیە'], ['clock_1', 'ڕێگاکە لە کاتژمێر یەکدایە، زۆر کەم بەرەو ڕاست بسووڕێوە'],
+    ['clock_2', 'ڕێگاکە لە کاتژمێر دوودایە، کەمێک بەرەو ڕاست بسووڕێوە'], ['clock_3', 'ڕێگاکە لە کاتژمێر سێدایە، بەرەو ڕاست بسووڕێوە'],
+    ['clock_4', 'ڕێگاکە لە کاتژمێر چواردایە، زۆر بەرەو ڕاست بسووڕێوە'], ['clock_5', 'ڕێگاکە لە کاتژمێر پێنجدایە، زۆر بەرەو ڕاست بسووڕێوە'],
+    ['clock_6', 'ڕێگاکە لە دواتەوەیە، بسووڕێوە بۆ دواوە'], ['clock_7', 'ڕێگاکە لە کاتژمێر حەوتدایە، زۆر بەرەو چەپ بسووڕێوە'],
+    ['clock_8', 'ڕێگاکە لە کاتژمێر هەشتدایە، زۆر بەرەو چەپ بسووڕێوە'], ['clock_9', 'ڕێگاکە لە کاتژمێر نۆدایە، بەرەو چەپ بسووڕێوە'],
+    ['clock_10', 'ڕێگاکە لە کاتژمێر دەدایە، کەمێک بەرەو چەپ بسووڕێوە'], ['clock_11', 'ڕێگاکە لە کاتژمێر یازدەدایە، زۆر کەم بەرەو چەپ بسووڕێوە'],
+    ['b_start', 'ڕێنیشاندان بە پێ دەستی پێکرد'], ['hold_phone', 'مۆبایلەکە بەرەو پێشەوە بگرە'],
+    ['on_path', 'لەسەر ڕێگای ڕاستیت'], ['off_path', 'ئاگاداربە، لە ڕێگاکە لاتداوە'], ['back_on_path', 'گەڕایتەوە سەر ڕێگاکە'],
+    ['junction', 'ئاگاداربە، یەکتربڕینی ڕێگا لە پێشەوەیە'], ['b_near', 'نزیک بوویتەوە، چەند هەنگاوێکی کەم ماوە'],
+    ['b_arrive', 'گەیشتیت، شوێنی مەبەست لێرەیە'], ['no_compass', 'قیبلەنوما ئامادە نییە، چەند هەنگاوێک بڕۆ تا ئاڕاستەکەت بزانم'],
+    ['where_wait', 'چاوەڕێ بکە، شوێنەکەت دەدۆزمەوە'], ['stop_confirm', 'بۆ وەستاندنی ڕێنیشاندان، دووبارە دەستی لێ بدە'],
+  ] },
 ];
 export const TEXT = Object.fromEntries(PHRASES.flatMap((g) => g.items));
+// v82: 'txt:…' is a sentence made on the spot (a street name, a place): never recorded, read by the phone's voice
+export const phrase = (k) => (typeof k === 'string' && k.startsWith('txt:') ? k.slice(4) : TEXT[k]);
 const EXTS = ['mp3', 'm4a', 'aac', 'webm', 'ogg', 'opus', 'wav'];
 
 /* ---------- which clips does a maneuver need ---------- */
@@ -198,11 +214,11 @@ async function playKeys(keys, useTts) {
   const DIST = /^(in_|then$)/;
   const action = keys.find((k) => !DIST.test(k));
   const actionMissing = action && !hasClip(action);
-  if (actionMissing && useTts) { await tts(keys.map((k) => TEXT[k]).filter(Boolean).join('، '), token); return; }
+  if (actionMissing && useTts) { await tts(keys.map(phrase).filter(Boolean).join('، '), token); return; }
   if (keys.some((k) => hasClip(k))) {
     for (const k of keys) {
       const url = local.get(k) || shipped.get(k);
-      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && TEXT[k]) await tts(TEXT[k], token); }
+      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && phrase(k)) await tts(phrase(k), token); }
       if (token !== queueToken) return;
     }
     return;
@@ -213,7 +229,7 @@ async function playKeys(keys, useTts) {
     if (url) {
       if (missing.length && useTts) await tts(missing.splice(0).join('، '), token);
       await playUrl(url, token);
-    } else if (TEXT[k]) missing.push(TEXT[k]);
+    } else if (phrase(k)) missing.push(phrase(k));
     if (token !== queueToken) return;
   }
   if (missing.length && useTts) await tts(missing.join('، '), token);
@@ -323,7 +339,7 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
   // same rule as the web player: never mix a recorded Kurdish part with a machine-read part
   if (action && !hasClip(action)) {
     if (!useTts || !ttsOk) return items.length ? items : null;
-    items.push({ text: keys.map((k) => TEXT[k]).filter(Boolean).join('، ') });
+    items.push({ text: keys.map(phrase).filter(Boolean).join('، ') });
     return items;
   }
   for (const k of keys) {
@@ -342,7 +358,7 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
 export function nativeShape(keys) {
   const DIST = /^(in_|then$)/;
   const action = keys.find((k) => !DIST.test(k));
-  if (action && !hasClip(action)) return { text: keys.map((k) => TEXT[k]).filter(Boolean).join('، ') };
+  if (action && !hasClip(action)) return { text: keys.map(phrase).filter(Boolean).join('، ') };
   return { keys: keys.filter(hasClip) };
 }
 // nativeClips: the sound files themselves, handed over once per route as data, so KnNav can play them

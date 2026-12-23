@@ -7,6 +7,7 @@ import {
   Route, AlertTriangle, LoaderCircle, ThumbsUp, Play, Siren, Ban, Camera, CarFront, Trash2, ChevronLeft,
   Crosshair, Share2, Mic, Footprints, AudioLines, Waves, Download, Check, RefreshCw, MessageCircle, Phone, Layers,
   Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon, ChevronDown, ChevronUp,
+  Accessibility, Compass, Repeat,
 } from 'lucide-react';
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
@@ -23,12 +24,13 @@ import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
+import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions } from './blind.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.15'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.16'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -53,10 +55,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '81'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '82'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 17; // v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 18; // v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -99,7 +101,21 @@ const TURN_ICONS = { left: CornerUpLeft, right: CornerUpRight, 'slight-left': Ar
 const MODES = {
   car: { label: 'ئۆتۆمبێل', Icon: Car, offRoute: 50, arrive: 35, far: 400, near: 80 },
   foot: { label: 'پیادە', Icon: Footprints, offRoute: 30, arrive: 15, far: 120, near: 25 },
+  // v82: walking for blind people. Routes are the walking ones (route.mode stays 'foot', route.blind = true), with closer
+  // prompts, a warning at 14 m off the path (warn), "you are on the right path" every okEvery metres, crossings,
+  // the clock face and vibrations. Normal walking (foot) is unchanged.
+  blind: { label: 'نابینا', Icon: Accessibility, offRoute: 25, arrive: 15, far: 100, near: 15, warn: 14, nearLead: 30, okEvery: 80 },
 };
+const cfgOf = (r) => MODES[r?.blind ? 'blind' : r?.mode] || MODES.car;
+const modeKey = (r) => (r?.blind ? 'blind' : r?.mode || 'car'); // the mode to ask the router for again (re-route, a stop)
+// distances read out by the phone's voice (fmtDist's «م» would be read as a letter)
+const spokenDist = (m) => (m < 1000 ? `${Math.max(5, Math.round(m / 10) * 10)} مەتر` : `${(m / 1000).toFixed(1)} کیلۆمەتر`);
+const markBlind = (rs) => rs.map((r) => ({ ...r, blind: true }));
+// the "after N metres" distances for a trip (the page and the locked-screen plan use the same ones)
+const navLadder = (r, kmh) => (r.mode === 'car' ? (kmh > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : r.blind ? [100, 50] : [200, 100]);
+// v82: what a blind person on foot is warned about (cameras, bumps, police and traffic are for cars)
+const BLIND_ALERTS = ['hazard', 'closure'];
+const EMPTY_SETS = { car: null, foot: null, blind: null };
 
 /* ---------------- small helpers ---------------- */
 function useStored(key, initial) {
@@ -315,6 +331,31 @@ async function reverseGeocode(pos) {
   } catch { return { name: 'شوێنی دیاریکراو', address: `${pos[0].toFixed(5)}, ${pos[1].toFixed(5)}` }; }
 }
 
+// v82: «لە کوێم؟» (where am I) in the blind mode: the street and the area of a point
+async function reverseGeocodeFull(p) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ckb,ar,en&lat=${p[0]}&lon=${p[1]}`);
+    const d = await r.json();
+    const a = d.address || {};
+    return { road: a.road || a.pedestrian || a.footway || a.path || '', area: a.neighbourhood || a.quarter || a.suburb || a.city_district || a.village || a.town || a.city || '' };
+  } catch { return null; }
+}
+// …and the nearest place with a name around it (a shop, a mosque, a school…), within 120 m
+async function nearestPlace(p) {
+  const lat = p[0].toFixed(4), lon = p[1].toFixed(4); // ~10 m squares: the same question is answered from the cache
+  const d = await overpass(`[out:json][timeout:15];nwr(around:120,${lat},${lon})["name"][~"^(amenity|shop|tourism|leisure|office|healthcare|craft|historic|public_transport)$"~"."];out center 40;`);
+  let best = null;
+  for (const el of d.elements || []) {
+    const la = el.lat ?? el.center?.lat, lo = el.lon ?? el.center?.lon;
+    if (la == null) continue;
+    const name = osmName(el.tags || {});
+    if (!name) continue;
+    const dist = haversine(p, [la, lo]);
+    if (!best || dist < best.dist) best = { name, pos: [la, lo], dist };
+  }
+  return best;
+}
+
 /* ---------------- speed cameras + speed bumps from OpenStreetMap ---------------- */
 const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 // ask our own /api/overpass first (no browser blocking, cached by Vercel), then public servers directly
@@ -520,6 +561,7 @@ function overlapShare(a, b) {
 
 // v46: `via` = stops on the way (e.g. a petrol station picked from "search along the route")
 async function fetchRoutes(from, to, mode = 'car', vehicle = 'sedan', via = []) {
+  if (mode === 'blind') return markBlind(await fetchRoutes(from, to, 'foot', vehicle, via)); // v82: the walking route, for the blind mode
   let data = null, truck = false;
   // v53: no internet and the roads of Iraq are on the phone: work the route out on the phone
   if (navigator.onLine === false && offlineRoadsReady()) {
@@ -567,7 +609,14 @@ function buildRoutes(list, mode, truck, via = []) {
     const named = steps.filter((s) => streetName(s)).sort((a, b) => b.distance - a.distance)[0];
     // walking: use a steady 4.8 km/h if the server returns an unrealistic time
     const duration = mode === 'foot' ? Math.max(rt.duration, rt.distance / 1.33) : rt.duration;
-    return { id: i, mode, coords, cum, steps: clean, distance: rt.distance, duration, via: named ? streetName(named) : '', truck, stops: via };
+    // v82: where other roads or paths cross a walking route (said in the «نابینا» mode)
+    let junctions;
+    if (mode === 'foot') {
+      let jh = 0;
+      const snapAlong = (p) => { const sn = snapToLine(p, coords, cum, jh); if (!(sn.dist <= 15)) return null; jh = sn.index; return sn.along; };
+      try { junctions = routeJunctions(allSteps, snapAlong, clean.slice(1).map((st) => st.along), rt.distance); } catch { junctions = []; }
+    }
+    return { id: i, mode, coords, cum, steps: clean, distance: rt.distance, duration, via: named ? streetName(named) : '', truck, stops: via, ...(junctions ? { junctions } : {}) };
   });
   const out = [];
   for (const r of built) {
@@ -784,7 +833,7 @@ function App() {
 
   // place + routes
   const [place, setPlace] = useState(null);
-  const [routeSets, setRouteSets] = useState({ car: null, foot: null }); // arrays, or 'loading' / 'error'
+  const [routeSets, setRouteSets] = useState(EMPTY_SETS); // arrays, or 'loading' / 'error'
   const [routeIdx, setRouteIdx] = useState(0);
 
   // navigation
@@ -1051,7 +1100,7 @@ function App() {
     navigator.vibrate?.(30);
     setPlace({ name: '…', address: '', pos: p });
     setSavingFor(null); // v59: a pin dropped while choosing home/work/favourite: the place card's buttons save it
-    setRouteSets({ car: null, foot: null });
+    setRouteSets(EMPTY_SETS);
     setSheet('place');
     const info = await reverseGeocode(p);
     setPlace((cur) => (cur && cur.pos === p ? { ...info, pos: p } : cur));
@@ -1091,7 +1140,7 @@ function App() {
     const target = nav ? nav.route.coords[nav.route.coords.length - 1] : place?.pos;
     M.current.setDestination(target || null);
     if (nav) M.current.setRoutes([nav.route], 0, nav.route.mode, navView ? { pos: navView.pos, index: navView.index } : null);
-    else M.current.setRoutes(sheet === 'routes' ? routes : [], routeIdx, mode);
+    else M.current.setRoutes(sheet === 'routes' ? routes : [], routeIdx, mode === 'blind' ? 'foot' : mode); // v82: the blind mode's routes are walking routes
   }, [place, routes, routeIdx, nav, navView, sheet, mode]);
 
   // fit preview
@@ -1611,21 +1660,28 @@ function App() {
       flash(savingFor === 'home' ? 'ماڵ پاشەکەوت کرا' : 'شوێنی کار پاشەکەوت کرا');
       setSavingFor(null); setSheet('home'); setQuery(''); return;
     }
-    setPlace(p); setRouteSets({ car: null, foot: null }); setSheet('place'); setQuery('');
+    setPlace(p); setRouteSets(EMPTY_SETS); setSheet('place'); setQuery('');
     M.current?.flyTo(p.pos, 16);
+    if (mode === 'blind') { // v82: the place, how far, and (with the compass) where it is on the clock face
+      const face = facingNow();
+      const clock = pos && face ? `، لە ${clockWord(clockOf(bearing(pos, p.pos), face.deg))}` : '';
+      say([`txt:${p.name && p.name !== '…' ? p.name : 'ئەم شوێنە'}${pos ? `، ${spokenDist(haversine(pos, p.pos))}` : ''}${clock}`], { interrupt: true, force: true });
+    }
   };
 
   /* ----- routing ----- */
   const getOrigin = () => pos || M.current?.getCenter() || DEFAULT_CENTER;
   const planId = useRef(0); // v74: only the newest route request may fill the routes screen
-  const planRoute = async (p = place) => {
+  const goWhenReady = useRef(0); // v82: «بە پێ دەست پێ بکە» in the blind mode starts the trip as soon as its route is here
+  const planRoute = async (p = place, { go = false } = {}) => {
     if (!p) return;
     if (navNow.current) { if (!window.confirm('ڕێنیشاندانی ئێستا بوەستێت و ئەم شوێنە بکرێتەوە؟')) return; stopNav(); } // v79: a new place during a trip ends the old trip cleanly first
     const myPlan = ++planId.current;
     const fresh = () => planId.current === myPlan;
+    goWhenReady.current = go ? myPlan : 0;
     if (!pos) flash('GPS نەدۆزرایەوە — ڕێگا لە ناوەڕاستی نەخشەوە حیساب دەکرێت', 'warn');
     setPlace(p); setRouteIdx(0); setSheet('routes'); setFollow(false);
-    setRouteSets({ car: 'loading', foot: 'loading' });
+    setRouteSets({ car: 'loading', foot: 'loading', blind: 'loading' });
     const from = getOrigin();
     setRecents((old) => [{ name: p.name, address: p.address, pos: p.pos }, ...old.filter((x) => haversine(x.pos, p.pos) > 30)].slice(0, 8));
     manualPick.current = false;
@@ -1633,37 +1689,185 @@ function App() {
       fetchRoutes(from, p.pos, m, vehicle)
         .then((rs) => {
           if (!fresh()) return;
-          setRouteSets((s) => ({ ...s, [m]: rs }));
+          // v82: the blind mode uses the same walking routes (asked once), marked as its own
+          setRouteSets((s) => ({ ...s, [m]: rs, ...(m === 'foot' ? { blind: markBlind(rs) } : {}) }));
           if (m === 'car' && vehicle !== 'truck' && navigator.onLine !== false) {
             moreRoutes(rs, from, p.pos).then((more) => { if (more && fresh()) setRouteSets((s) => (s.car === rs ? { ...s, car: more } : s)); });
           }
         })
-        .catch(() => { if (fresh()) setRouteSets((s) => ({ ...s, [m]: 'error' })); });
+        .catch(() => { if (fresh()) setRouteSets((s) => ({ ...s, [m]: 'error', ...(m === 'foot' ? { blind: 'error' } : {}) })); });
     });
+  };
+
+  /* ----- v82: the «نابینا» (blind) walking mode ----- */
+  const chooseMode = (k) => {
+    setMode(k);
+    if (k === 'blind') { startCompass().catch(() => {}); primeAudio(); flash('دۆخی نابینا چالاک کرا'); say(['txt:دۆخی نابینا چالاک کرا'], { interrupt: true, force: true }); }
+  };
+  const blindAnnounce = useRef(0); // the person asked to search in the blind mode: the results are read out
+  const blindFresh = () => ({ offN: 0, offWarned: false, offWarnAt: 0, lastSay: 0, badHead: 0, lastClockAt: 0, stopArm: 0 });
+  const blindRef = useRef(blindFresh());
+  const posRef = useRef(null); posRef.current = pos;
+  const speedRef = useRef(0); speedRef.current = speed;
+  const headingRef = useRef(0); headingRef.current = heading;
+  const holdSaid = useRef(false); // "hold the phone forward" is said once per opening of the app
+  // which way the person faces now: the compass while it reads, else the walking direction while walking
+  // walkFirst: while walking, the walking direction (GPS) comes first, as a phone in a pocket points anywhere
+  const facingNow = (walkFirst = false) => {
+    const walk = speedRef.current >= 2 && Number.isFinite(headingRef.current) ? { deg: headingRef.current, from: 'walk' } : null;
+    if (walkFirst && walk) return walk;
+    const c = compassNow();
+    return c != null ? { deg: c, from: 'compass' } : walk;
+  };
+  const blindSay = (keys, opts) => { // speaks (when the voice is on) and vibrates (always) the same prompt
+    blindRef.current.lastSay = Date.now();
+    if (pageQuiet()) return;
+    if (!opts?.noVib) buzz(vibFor(keys));
+    if (voiceOn || opts?.force) say(keys, opts); // force: a button the person pressed speaks also with the voice off
+  };
+  // the clock-face direction from here to the route (to the path itself when off it, else 15 m along it)
+  const pathClock = (r, at, face) => {
+    if (!r || !at || !face) return null;
+    const sn = snapToLine(at, r.coords, r.cum, navNow.current?.hint || 0);
+    const target = sn.dist > 12 ? pointAlong(r.coords, r.cum, sn.along + 3).p : pointAlong(r.coords, r.cum, Math.min(r.distance, sn.along + 15)).p;
+    if (haversine(at, target) < 2) return null;
+    return clockOf(bearing(at, target), face.deg);
+  };
+  const sayClock = (r, at, face, { hint = false, force = false, noVib = false } = {}) => {
+    const n = pathClock(r, at, face);
+    if (!n) return false;
+    if (hint && face.from === 'compass' && !holdSaid.current) { holdSaid.current = true; blindSay(['hold_phone'], { force }); }
+    blindSay([clockKey(n)], { force, noVib });
+    blindRef.current.lastClockAt = Date.now();
+    return true;
+  };
+  const blindStart = async (route, withDemo) => {
+    blindSay(['b_start']);
+    const at = withDemo ? route.coords[0] : posRef.current;
+    let face = facingNow();
+    if (!face && !withDemo) { const c = await compassSoon(1200); if (c != null) face = { deg: c, from: 'compass' }; }
+    if (navNow.current?.route !== route) return;
+    if (withDemo && !face) face = { deg: bearing(route.coords[0], pointAlong(route.coords, route.cum, 15).p), from: 'walk' };
+    if (at && !(face && sayClock(route, at, face, { hint: true }))) blindSay(['no_compass']);
+    const first = route.steps[1];
+    if (!first || first.maneuver?.type === 'arrive') return;
+    const t = matchingClip(first.along);
+    const key = stepKey(route, first, 1);
+    if (t && t <= 100 && first.along > MODES.blind.near * 1.3) {
+      blindSay([distKey(t), ...maneuverKeys(first)]);
+      spoken.current[key + 'f'] = 1;
+    }
+  };
+  // the big buttons of the blind mode
+  const whereBusy = useRef(false);
+  const whereAmI = async () => {
+    primeAudio();
+    const at = navView?.pos || pos;
+    if (!at) { say(['gps_lost'], { interrupt: true, force: true }); flash('GPS نەدۆزرایەوە — چاوەڕێ بکە', 'warn'); return; }
+    if (whereBusy.current) return;
+    whereBusy.current = true;
+    startCompass().catch(() => {});
+    say(['where_wait'], { interrupt: true, force: true });
+    try {
+      const [geo, near] = await Promise.all([
+        withTimeout(reverseGeocodeFull(at), 8000),
+        withTimeout(nearestPlace(at).catch(() => null), 9000),
+      ]);
+      const parts = [];
+      const where = [geo?.road, geo?.area].filter(Boolean);
+      parts.push(where.length ? `شوێنی ئێستات: ${where.join('، ')}` : 'ناوی ئەم شەقامە نەزانرا');
+      if (near) {
+        const face = facingNow();
+        const clock = face ? `، لە ${clockWord(clockOf(bearing(at, near.pos), face.deg))}` : '';
+        parts.push(`نزیکترین شوێن: ${near.name}، ${spokenDist(haversine(at, near.pos))}${clock}`);
+      }
+      if (navNow.current && navInfo) {
+        const n = navInfo;
+        parts.push(n.step.maneuver?.type === 'arrive' ? `${spokenDist(n.remaining)} ماوە بۆ شوێنی مەبەست` : `پاش ${spokenDist(n.toNext)} ${n.step.text}`);
+      }
+      const text = parts.join('. ');
+      setWhereText(text);
+      say([`txt:${text}`], { force: true });
+    } finally { whereBusy.current = false; }
+  };
+  const [whereText, setWhereText] = useState('');
+  useEffect(() => { if (!whereText) return; const t = setTimeout(() => setWhereText(''), 20000); return () => clearTimeout(t); }, [whereText]);
+  // "which way?": the clock direction of the path now, from the compass
+  const whichWay = async () => {
+    primeAudio();
+    await startCompass().catch(() => false);
+    const r = navNow.current?.route;
+    const at = posRef.current;
+    if (!r || !at) { flash('سەرەتا شوێنێک هەڵبژێرە و ڕێنیشاندان دەست پێ بکە', 'warn'); return; }
+    let face = facingNow();
+    if (!face) { const c = await compassSoon(1200); if (c != null) face = { deg: c, from: 'compass' }; }
+    stopVoice();
+    if (!(face && sayClock(r, at, face, { hint: true, force: true }))) say(['no_compass'], { force: true });
+  };
+  // says the next instruction again
+  const repeatNext = () => {
+    primeAudio();
+    if (!navInfo) return;
+    const st = nav.route.steps[nav.stepIdx];
+    stopVoice();
+    if (!st) return;
+    if (st.maneuver?.type === 'arrive') { say(['b_near'], { force: true }); return; }
+    const t = matchingClip(navInfo.toNext);
+    blindSay([...(t && navInfo.toNext > 20 ? [distKey(t)] : []), ...maneuverKeys(st)], { force: true });
+  };
+  // stop needs two taps in this mode, so a touch by mistake does not end the trip
+  const blindStop = () => {
+    const B = blindRef.current;
+    if (Date.now() - B.stopArm < 5000) { stopNav(); return; }
+    B.stopArm = Date.now();
+    say(['stop_confirm'], { interrupt: true, force: true });
+    flash('بۆ وەستان دووبارە دەستی لێ بدە', 'warn');
   };
 
   const startNav = (withDemo = false, given = null) => {
     const route = given || routes[routeIdx]; if (!route) return;
+    if (route.blind) { startCompass().catch(() => {}); blindRef.current = blindFresh(); } // v82: from the tap (an iPhone asks for the compass only then)
     spoken.current = {}; alerted.current = {}; passTrack.current = {};
     setNav({ route, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0, startedAt: Date.now() });
     setFollow(true); setSheet('nav'); setDemo(withDemo);
     if (withDemo) { lastFix.current = null; handleFix(route.coords[0], bearing(route.coords[0], route.coords[Math.min(3, route.coords.length - 1)]), 0); }
     primeAudio();
     setTimeout(() => {
-      if (!voiceOn || navNow.current?.route !== route) return; // v74: the trip was stopped in the first second: say nothing
+      if (navNow.current?.route !== route) return; // v74: the trip was stopped in the first second: say nothing
+      if (route.blind) { blindStart(route, withDemo); return; }
+      if (!voiceOn) return;
       say(['start']);
       const first = route.steps[1];
       if (!first) return;
       const toNext = first.along;
       const t = matchingClip(toNext);
       const key = stepKey(route, first, 1); // v67: the same key the trip uses (was a different one, so the first turn was said twice)
-      if (t && toNext > MODES[route.mode].near * 1.3 && toNext <= (route.mode === 'car' ? 1050 : 350)) {
+      if (t && toNext > cfgOf(route).near * 1.3 && toNext <= (route.mode === 'car' ? 1050 : 350)) {
         say([distKey(t), ...maneuverKeys(first)]);
         spoken.current[key + 'f'] = 1;
         if (t <= 150) spoken.current[key + 'n'] = 1; // already told, don't repeat right away
       }
     }, 1400);
   };
+  // v82: blind mode: the trip starts by itself once its walking route has come («بە پێ دەست پێ بکە»)
+  useEffect(() => {
+    if (!goWhenReady.current || goWhenReady.current !== planId.current || nav || sheetRef.current !== 'routes') return;
+    const set = routeSets.blind;
+    if (set === 'error') { goWhenReady.current = 0; say(['txt:ڕێگا نەدۆزرایەوە، دووبارە هەوڵ بدەرەوە'], { interrupt: true, force: true }); return; }
+    if (Array.isArray(set) && set.length) { goWhenReady.current = 0; startNav(false, set[0]); }
+  }, [routeSets]); // eslint-disable-line
+  // v82: blind mode: what a search found is read out (once for each time the person asked to search)
+  useEffect(() => {
+    if (mode !== 'blind' || sheet !== 'search' || searching || !blindAnnounce.current || Date.now() - blindAnnounce.current > 90000 || query.trim().length < 2) return;
+    const t = setTimeout(() => {
+      blindAnnounce.current = 0;
+      if (!results.length) { say(['txt:هیچ شوێنێک نەدۆزرایەوە'], { interrupt: true, force: true }); return; }
+      const top = results.slice(0, 3).map((x) => `${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ');
+      say([`txt:${results.length} ئەنجام دۆزرایەوە. ${top}`], { interrupt: true, force: true });
+    }, 700);
+    return () => clearTimeout(t);
+  }, [results, searching, query]); // eslint-disable-line
+
   // a location someone sent: open it on the map (asks first if a trip is running)
   const lastIncoming = useRef({ url: '', t: 0 });
   const openIncoming = async (url) => {
@@ -1679,7 +1883,7 @@ function App() {
     if (navNow.current) { if (!window.confirm('ڕێنیشاندان بوەستێت و ئەم شوێنە بکرێتەوە؟')) return; stopNav(); }
     if (r.query) { setQuery(r.query); setSheet('search'); return; }
     const p = r.pos;
-    setPlace({ name: r.label || '…', address: '', pos: p }); setRouteSets({ car: null, foot: null }); setSheet('place'); setFollow(false);
+    setPlace({ name: r.label || '…', address: '', pos: p }); setRouteSets(EMPTY_SETS); setSheet('place'); setFollow(false);
     setTimeout(() => M.current?.flyTo(p, 16), 300);
     if (!r.label) reverseGeocode(p).then((info) => setPlace((cur) => (cur && cur.pos === p ? { ...info, pos: p } : cur)));
     else reverseGeocode(p).then((info) => setPlace((cur) => (cur && cur.pos === p ? { ...cur, address: info.address } : cur)));
@@ -1704,7 +1908,7 @@ function App() {
   const stopNav = () => {
     planId.current++;
     if (nav && !demo) logTrip((nav.done || 0) + nav.along, nav.startedAt);
-    setNav(null); setDemo(false); setRouteSets({ car: null, foot: null }); setPlace(null); setSheet('home'); setFollow(true);
+    setNav(null); setDemo(false); setRouteSets(EMPTY_SETS); setPlace(null); setSheet('home'); setFollow(true);
     stopVoice(); M.current?.resetView();
   };
 
@@ -1737,7 +1941,7 @@ function App() {
   // progress, voice, off-route, arrival
   useEffect(() => {
     if (!nav || !pos) return;
-    const r = nav.route; const cfg = MODES[r.mode];
+    const r = nav.route; const cfg = cfgOf(r);
     const snap = snapToLine(pos, r.coords, r.cum, nav.hint);
     const remaining = r.distance - snap.along;
     // v46: a stop on the way was reached
@@ -1748,19 +1952,37 @@ function App() {
       flash('گەیشتیتە وەستانەکە — دواتر ڕێگاکە بەردەوام دەبێت');
     }
     if (haversine(pos, r.coords[r.coords.length - 1]) < cfg.arrive || remaining < cfg.arrive * 0.7) {
-      speakNav(['arrive'], voiceOn);
+      if (r.blind) blindSay(['b_arrive']); else speakNav(['arrive'], voiceOn);
       if (!demo) logTrip((nav.done || 0) + Math.max(nav.along, snap.along), nav.startedAt);
       setNav(null); setDemo(false); setSheet('arrived'); M.current?.resetView(); return;
+    }
+    // v82: blind mode: a warning (voice, the way back on the clock face, a strong vibration) already at 14 m off the path
+    // after two fixes, and "back on the path" when the person is on it again; the new route still comes at 25 m
+    const B = blindRef.current;
+    if (r.blind && !demo) {
+      if (snap.dist > cfg.warn) {
+        B.offN++;
+        if (B.offN >= 2 && !B.offWarned && Date.now() - B.offWarnAt > 15000) {
+          B.offWarned = true; B.offWarnAt = Date.now();
+          stopVoice();
+          blindSay(['off_path']);
+          const face = facingNow(true);
+          if (face) sayClock(r, pos, face, { noVib: true }); // the strong "off the path" vibration is enough
+        }
+      } else {
+        B.offN = 0;
+        if (B.offWarned && snap.dist < cfg.warn * 0.6) { B.offWarned = false; blindSay(['back_on_path']); }
+      }
     }
     if (snap.dist > cfg.offRoute && !demo) {
       const off = nav.offCount + 1;
       if (off >= 3 && Date.now() - lastReroute.current > 12000) {
         lastReroute.current = Date.now();
-        flash('ڕێگای نوێ دەدۆزرێتەوە…', 'warn'); speakNav(['rerouting'], voiceOn);
+        flash('ڕێگای نوێ دەدۆزرێتەوە…', 'warn'); if (r.blind) blindSay(['rerouting']); else speakNav(['rerouting'], voiceOn);
         // v74: the new route only replaces the route it was asked for (a late answer can't land on a newer trip),
         // the km already driven are kept for the trip log, and after a failure it waits a minute before trying again
-        fetchRoutes(pos, r.coords[r.coords.length - 1], r.mode, r.truck ? 'truck' : vehicle, (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5)))
-          .then((rs) => { rerouteFails.current = 0; setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); })
+        fetchRoutes(pos, r.coords[r.coords.length - 1], modeKey(r), r.truck ? 'truck' : vehicle, (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5)))
+          .then((rs) => { rerouteFails.current = 0; if (r.blind) { B.offWarned = false; B.offN = 0; } setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); })
           .catch(() => { lastReroute.current = Date.now() + 48000; if (!rerouteFails.current++) flash('ڕێگای نوێ نەدۆزرایەوە — ئینتەرنێت بپشکنە', 'err'); });
       }
       setNav((n) => n && { ...n, offCount: off, offDist: snap.dist });
@@ -1776,24 +1998,49 @@ function App() {
     const isArrive = next.maneuver?.type === 'arrive';
     // "after N metres" is spoken when the real distance reaches N, so the voice and the banner agree
     if (Date.now() - nav.startedAt < 1500) { setNav((n) => n && { ...n, along: Math.max(n.along, snap.along), hint: snap.index, stepIdx, offDist: snap.dist }); return; } // greeting first
-    const ladder = usableDist(r.mode === 'car' ? (speed > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : [200, 100]);
+    const ladder = usableDist(navLadder(r, speed));
+    const tell = (keys) => (r.blind ? blindSay(keys) : speakNav(keys, voiceOn)); // v82: the blind mode also vibrates
     if (isArrive) { // only one calm prompt near the end; "you have arrived" is said on arrival
-      if (toNext <= (r.mode === 'car' ? 400 : 80) && !spoken.current[key + 'a']) { spoken.current[key + 'a'] = 1; speakNav(['arrive_soon'], voiceOn); }
+      if (toNext <= (r.blind ? cfg.nearLead : r.mode === 'car' ? 400 : 80) && !spoken.current[key + 'a']) { spoken.current[key + 'a'] = 1; tell([r.blind ? 'b_near' : 'arrive_soon']); }
     } else if (!spoken.current[key + 'f'] && toNext > cfg.near * 1.6) {
       if (spoken.current[key + 't'] == null) spoken.current[key + 't'] = ladder.find((t) => t <= toNext + 15) || 0;
       const t = spoken.current[key + 't'];
       if (t && toNext <= t + 12) {
         spoken.current[key + 'f'] = 1;
-        speakNav([distKey(t), ...maneuverKeys(next)], voiceOn);
-        if (t <= 150) spoken.current[key + 'n'] = 1;
+        tell([distKey(t), ...maneuverKeys(next)]);
+        if (t <= 150 && !r.blind) spoken.current[key + 'n'] = 1; // v82: in the blind mode the turn is said again at the turn itself
       }
     }
     if (!isArrive && toNext <= cfg.near && !spoken.current[key + 'n']) {
       spoken.current[key + 'n'] = 1;
       const after = r.steps[stepIdx + 1];
-      const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < 200;
+      const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < (r.blind ? 40 : 200);
       if (chain) spoken.current[stepKey(after, stepIdx + 1) + 'f'] = 1; // "…then turn left" already said: no "after 150 m turn left" right after it
-      speakNav([...maneuverKeys(next), ...(chain ? ['then', ...maneuverKeys(after)] : [])], voiceOn);
+      tell([...maneuverKeys(next), ...(chain ? ['then', ...maneuverKeys(after)] : [])]);
+    }
+    // v82: blind mode: crossings, "you are on the right path" every 80 m, and the way to turn when walking the wrong way
+    if (r.blind && !B.offWarned) {
+      const now = Date.now();
+      for (const j of r.junctions || []) {
+        if (j < snap.along + 3) continue;
+        if (j - snap.along > 15) break;
+        const id = `j:${j}`;
+        if (!spoken.current[id]) { spoken.current[id] = 1; if (toNext > 10) tell(['junction']); }
+      }
+      const k = Math.floor(snap.along / cfg.okEvery), a = k * cfg.okEvery;
+      if (k >= 1 && !spoken.current[`ok:${k}`] && snap.along - a <= 25 && a < r.distance - 30
+        && !r.steps.slice(1).some((st) => Math.abs(st.along - a) < 30) && !(r.junctions || []).some((j) => Math.abs(j - a) < 20)) {
+        spoken.current[`ok:${k}`] = 1;
+        if (now - B.lastSay > 8000) tell(['on_path']);
+      }
+      // walking direction (GPS) more than 60° away from the path for 3 fixes: say where the path is on the clock face
+      const routeDir = bearing(pointAlong(r.coords, r.cum, Math.max(0, snap.along - 5)).p, pointAlong(r.coords, r.cum, snap.along + 10).p);
+      const walking = speed >= 2 && !demo;
+      if (walking && Math.abs(angleDiff(heading, routeDir)) > 60) B.badHead++; else B.badHead = 0;
+      if (B.badHead >= 3 && toNext > 12 && now - B.lastClockAt > 15000 && now - B.lastSay > 5000) {
+        B.badHead = 0;
+        sayClock(r, pos, { deg: heading, from: 'walk' });
+      }
     }
     setNav((n) => n && { ...n, along: Math.max(n.along > snap.along + 60 ? snap.along : Math.max(n.along, snap.along), 0), hint: snap.index, stepIdx, offCount: 0, offDist: snap.dist });
   }, [pos]); // eslint-disable-line
@@ -1864,7 +2111,9 @@ function App() {
     const snap = r ? snapToLine(pos, r.coords, r.cum, nav.hint) : null;
     const onRoute = r && snap.dist < 60;
     let closest = null;
+    const blindTrip = !!r?.blind;
     for (const rep of liveReports) {
+      if (blindTrip && !BLIND_ALERTS.includes(rep.type)) continue; // v82: on foot, only what is in a walker's way
       const d = haversine(pos, rep.pos);
       if (d > 1200) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; delete passTrack.current[rep.id]; continue; }
       const tr = passTrack.current[rep.id] || (passTrack.current[rep.id] = { last: null, min: d, passed: false });
@@ -1915,20 +2164,24 @@ function App() {
   const speedNow = useRef(0); speedNow.current = speed;
   const reportsNow = useRef([]); reportsNow.current = liveReports;
   const planSent = useRef({ route: '', at: 0 });
-  const routeTag = (r) => `${r.id}|${Math.round(r.distance)}|${r.coords.length}`;
+  const routeTag = (r) => `${r.blind ? 'b' : ''}${r.id}|${Math.round(r.distance)}|${r.coords.length}`;
   const sendNavPlan = async (fresh) => {
     const n = navNow.current;
     if (!KnNav || !n || !voiceOn || demo) return;
-    const r = n.route; const cfg = MODES[r.mode];
+    const r = n.route; const cfg = cfgOf(r);
     const tag = routeTag(r);
     const withRoute = fresh || planSent.current.route !== tag;
-    const ladder = usableDist(r.mode === 'car' ? (speedNow.current > 70 ? [1000, 500, 300, 200] : [500, 300, 200, 150]) : [200, 100]);
+    const ladder = usableDist(navLadder(r, speedNow.current));
     const hs = pageQuiet() ? hideSaid.current : null;
-    const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: hs ? hs.s : spoken.current, along: n.along || 0, reports: reportsNow.current, alerted: hs ? hs.a : alerted.current });
+    const reps = r.blind ? reportsNow.current.filter((x) => BLIND_ALERTS.includes(x.type)) : reportsNow.current;
+    const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: hs ? hs.s : spoken.current, along: n.along || 0, reports: reps, alerted: hs ? hs.a : alerted.current, blind: r.blind ? cfg : null });
     const bellOnly = soundMode === 'chime';
     const bellToo = soundMode === 'both';
-    const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default' }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}) }; };
+    // v82: in the blind mode every prompt also carries its vibration (app 1.16+ vibrates with the screen locked)
+    const vib = (p) => (r.blind ? { vib: vibFor(p.keys) || [] } : {});
+    const shape = (p) => { if (bellOnly) return { ...p, keys: [], text: '', chime: p.chime || 'default', ...vib(p) }; const v = nativeShape(p.keys); return { ...p, keys: v.keys || [], text: v.text || '', ...(bellToo ? { chime: p.chime || 'default' } : {}), ...vib(p) }; };
     const plan = { route: tag, on: true, mode: r.mode, offRoute: cfg.offRoute, arrive: cfg.arrive, voice: nativeVoice(), along: n.along || 0, prompts: prompts.map(shape), hazards: hazards.map(shape) };
+    if (r.blind) Object.assign(plan, { vibOff: VIB.off, vibArrive: VIB.arrive });
     // v66: the speed limits of the roads ahead (from the squares already fetched), so the speed warnings also work locked
     if (r.mode === 'car') {
       let limits = [];
@@ -2184,7 +2437,7 @@ function App() {
   // v58: a new speed limit is said once in Sorani ("سنووری خێرایی ٦٠") when it has been seen twice in a row
   const limitSeen = useRef({ v: null, n: 0, said: null, at: 0 });
   useEffect(() => {
-    const driving = nav ? nav.route.mode === 'car' && !demo : speed >= 20;
+    const driving = nav ? nav.route.mode === 'car' && !demo : speed >= 20 && mode !== 'blind';
     const L = limitSeen.current;
     if (!driving) { L.v = null; L.n = 0; if (!nav && speed < 5) L.said = null; return; }
     if (!roadLimit) return;
@@ -2348,7 +2601,7 @@ function App() {
     const left = (r.stops || []).filter((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5));
     if (!navView?.pos && !pos) { flash('GPS نەدۆزرایەوە — چاوەڕێ بکە و دووبارە هەوڵ بدەرەوە', 'err'); return; } // v74: was worked out from the start of the route
     flash('ڕێگا لە ڕێی ئەو شوێنەوە دەدۆزرێتەوە…');
-    fetchRoutes(navView?.pos || pos || r.coords[0], dest, r.mode, r.truck ? 'truck' : vehicle, [...left, x.pos].sort((a, b) => snapToLine(a, r.coords, r.cum).along - snapToLine(b, r.coords, r.cum).along))
+    fetchRoutes(navView?.pos || pos || r.coords[0], dest, modeKey(r), r.truck ? 'truck' : vehicle, [...left, x.pos].sort((a, b) => snapToLine(a, r.coords, r.cum).along - snapToLine(b, r.coords, r.cum).along))
       .then((rs) => { setNav((n) => n && n.route === r ? { ...n, route: rs[0], done: (n.done || 0) + n.along, along: 0, hint: 0, stepIdx: 1, offCount: 0, offDist: 0 } : n); setSheet('nav'); setAlong({ cat: null, list: null }); flash(`${x.name} زیاد کرا وەک وەستان ✓`); })
       .catch(() => flash('ڕێگا نەدۆزرایەوە — دووبارە هەوڵ بدەرەوە', 'err'));
   };
@@ -2457,7 +2710,7 @@ function App() {
       case 'search': setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); return true;
       case 'along': setSheet('nav'); return true;
       case 'place': setPlace(null); setSheet('home'); return true;
-      case 'routes': setRouteSets({ car: null, foot: null }); setSheet(place ? 'place' : 'home'); M.current?.resetView(); return true;
+      case 'routes': setRouteSets(EMPTY_SETS); setSheet(place ? 'place' : 'home'); M.current?.resetView(); return true;
       case 'report': if (reportType) setReportType(null); else setSheet(nav ? 'nav' : 'home'); return true;
       case 'pick': setSheet('report'); return true;
       case 'menu': closeMenu(); return true;
@@ -2558,12 +2811,13 @@ function App() {
 
   /* ---------------- render ---------------- */
   const active = routes[routeIdx];
+  const blindUi = nav ? !!nav.route.blind : mode === 'blind'; // v82: big buttons and the blind panels
   const TurnIcon = navInfo ? TURN_ICONS[navInfo.step.icon] || ArrowUp : null;
   const ThenIcon = navInfo?.then ? TURN_ICONS[navInfo.then.icon] || ArrowUp : null;
   const modeTime = (m) => { const s = routeSets[m]; return Array.isArray(s) && s.length ? fmtDuration(Math.min(...s.map((r) => r.duration))) : s === 'loading' ? '…' : s === 'error' ? '—' : ''; };
 
   return (
-    <div ref={rootRef} className={`kw ${dark ? 'dark' : ''} sheet-${sheet}`}>
+    <div ref={rootRef} className={`kw ${dark ? 'dark' : ''} sheet-${sheet} ${blindUi ? 'kw-blind' : ''}`}>
       <div ref={mapEl} className="kw-map" />
       {mapFail && (
         <div className="kw-map-fail">
@@ -2579,6 +2833,15 @@ function App() {
           <button className="kw-tb-btn" onClick={openMenu} aria-label="مێنیو"><Menu size={22} /></button>
           <button className="kw-tb-here" onClick={recenter}><MapPin size={17} /><span dir="auto">{here || dash.hello}</span></button>
           <button className="kw-tb-btn" onClick={() => setSheet('search')} aria-label="گەڕان"><Search size={21} /></button>
+        </div>
+      )}
+      {/* v82: the blind mode's own big buttons on the home screen */}
+      {sheet === 'home' && !nav && mode === 'blind' && (
+        <div className="kw-blind-home" role="group" aria-label="دۆخی نابینا">
+          <button className="kw-blind-btn main" onClick={whereAmI}><MapPin size={30} /><span>لە کوێم؟</span></button>
+          {(sttOn || SR) && <button className={`kw-blind-btn ${listening ? 'rec' : ''}`} onClick={() => { blindAnnounce.current = Date.now(); (sttOn ? voiceSearch : browserVoice)(); }}><Mic size={30} /><span>{listening ? 'گوێ دەگرم…' : 'بە دەنگ بگەڕێ'}</span></button>}
+          <button className="kw-blind-btn" onClick={() => { blindAnnounce.current = Date.now(); setSheet('search'); }}><Search size={30} /><span>بۆ کوێ دەچیت؟</span></button>
+          {whereText && <p className="kw-blind-said" dir="auto">{whereText}</p>}
         </div>
       )}
 
@@ -2641,8 +2904,8 @@ function App() {
       {(sheet === 'home' || sheet === 'nav' || sheet === 'place' || sheet === 'routes') && (
         <>
           <div className="kw-fabs-left">
-            {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div key={limitPulse} className={`kw-sign big ${limitPulse && Date.now() - limitPulse < 4000 ? 'pulse' : ''}`}>{shownLimit}</div>}
-            {((nav && nav.route.mode === 'car') || (!nav && speed >= 8)) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + tol : 120) ? 'over' : shownLimit && speed > shownLimit - 3 ? 'near' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
+            {shownLimit && ((nav && nav.route.mode === 'car') || (!nav && speed >= 8 && mode !== 'blind')) && <div key={limitPulse} className={`kw-sign big ${limitPulse && Date.now() - limitPulse < 4000 ? 'pulse' : ''}`}>{shownLimit}</div>}
+            {((nav && nav.route.mode === 'car') || (!nav && speed >= 8 && mode !== 'blind')) && <div className={`kw-speed ${speed > (shownLimit ? shownLimit + tol : 120) ? 'over' : shownLimit && speed > shownLimit - 3 ? 'near' : ''}`}><b>{speed || 0}</b><small>km/h</small></div>}
             {sheet !== 'nav' && <button className={`kw-round kw-layers-btn ${styleOpen ? 'on' : ''}`} onClick={() => setStyleOpen(!styleOpen)} aria-label="شێوازی نەخشە"><Layers size={22} /></button>}
             {(!follow || !pos) && <button className="kw-round" onClick={recenter} aria-label="شوێنی من">{gpsState === 'asking' ? <LoaderCircle className="spin" size={24} /> : nav ? <Navigation size={24} /> : <LocateFixed size={24} />}</button>}
           </div>
@@ -2796,7 +3059,7 @@ function App() {
           <div className="kw-full-head">
             <button className="kw-icon" onClick={() => { setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
             <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
-              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')}><X size={17} /></button> : sttOn ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={voiceSearch}><Mic size={18} /></button> : null}
+              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label={listening ? 'تەواوبوونی قسەکردن' : 'گەڕانی دەنگی'}><Mic size={18} /></button> : null}
             </div>
           </div>
           <div className="kw-full-body">
@@ -2842,9 +3105,12 @@ function App() {
           <Grab onDown={() => goBack()} />
           <div className="kw-place-head">
             <div><h2>{place.name === '…' ? <LoaderCircle className="spin" size={20} /> : place.name}</h2><p>{place.address}</p>{pos && <span className="kw-chip">{fmtDist(haversine(pos, place.pos))} لێرەوە</span>}</div>
-            <button className="kw-icon" onClick={() => { setPlace(null); setSheet('home'); }}><X size={20} /></button>
+            <button className="kw-icon" aria-label="داخستن" onClick={() => { setPlace(null); setSheet('home'); }}><X size={20} /></button>
           </div>
-          <button className="kw-go" onClick={() => planRoute()}><Navigation size={20} /> ڕێگاکان پیشان بدە</button>
+          {mode === 'blind' ? (
+            <button className="kw-go kw-blind-go" onClick={() => { startCompass().catch(() => {}); primeAudio(); planRoute(place, { go: true }); }}><Accessibility size={22} /> بە پێ دەست پێ بکە</button>
+          ) : <button className="kw-go" onClick={() => planRoute()}><Navigation size={20} /> ڕێگاکان پیشان بدە</button>}
+          {mode === 'blind' && <button className="kw-link" onClick={() => planRoute()}>ڕێگاکە پیشان بدە بەبێ دەستپێکردن</button>}
           <div className="kw-actions">
             <button onClick={() => { setPlaces((ps) => ({ ...ps, home: place })); flash('وەک ماڵ پاشەکەوت کرا'); }}><House size={18} />ماڵ</button>
             <button onClick={() => { setPlaces((ps) => ({ ...ps, work: place })); flash('وەک کار پاشەکەوت کرا'); }}><Briefcase size={18} />کار</button>
@@ -2857,10 +3123,10 @@ function App() {
       {sheet === 'routes' && (
         <div className="kw-sheet">
           <Grab onDown={() => goBack()} />
-          <div className="kw-routes-head"><button className="kw-icon" onClick={() => { setRouteSets({ car: null, foot: null }); setSheet(place ? 'place' : 'home'); M.current?.resetView(); }}><X size={20} /></button><div><small>بۆ</small><b>{place?.name}</b></div></div>
+          <div className="kw-routes-head"><button className="kw-icon" aria-label="داخستن" onClick={() => { setRouteSets(EMPTY_SETS); setSheet(place ? 'place' : 'home'); M.current?.resetView(); }}><X size={20} /></button><div><small>بۆ</small><b>{place?.name}</b></div></div>
           <div className="kw-modes">
             {Object.entries(MODES).map(([k, m]) => (
-              <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}><i><m.Icon size={20} /></i><span>{m.label}</span><b>{modeTime(k)}</b></button>
+              <button key={k} className={mode === k ? 'on' : ''} onClick={() => chooseMode(k)} aria-pressed={mode === k}><i><m.Icon size={20} /></i><span>{m.label}</span><b>{modeTime(k)}</b></button>
             ))}
           </div>
           {active && (
@@ -2909,7 +3175,20 @@ function App() {
         </div>
       )}
 
-      {sheet === 'nav' && navInfo && (
+      {sheet === 'nav' && navInfo && nav.route.blind && (
+        <div className="kw-navbar kw-blind-nav" role="group" aria-label="ڕێنیشاندانی نابینا">
+          <p className="kw-blind-next" dir="auto">{navInfo.step.maneuver?.type === 'arrive' ? `${fmtDist(navInfo.remaining)} ماوە بۆ شوێنی مەبەست` : `پاش ${fmtDist(navInfo.toNext)}: ${navInfo.step.text}`}</p>
+          {whereText && <p className="kw-blind-said" dir="auto">{whereText}</p>}
+          <div className="kw-blind-grid">
+            <button className="kw-blind-btn main" onClick={whereAmI}><MapPin size={30} /><span>لە کوێم؟</span></button>
+            <button className="kw-blind-btn" onClick={whichWay}><Compass size={30} /><span>ڕێگاکە لە کوێیە؟</span></button>
+            <button className="kw-blind-btn" onClick={repeatNext}><Repeat size={30} /><span>دووبارە بیڵێ</span></button>
+            <button className="kw-blind-btn stop" onClick={blindStop} aria-label="وەستاندنی ڕێنیشاندان، دوو جار دەستی لێ بدە"><X size={30} /><span>وەستان</span></button>
+          </div>
+          {demo && <span className="kw-demo-tag">تاقیکردنەوە</span>}
+        </div>
+      )}
+      {sheet === 'nav' && navInfo && !nav.route.blind && (
         <div className="kw-navbar kw-nb">
           {/* v60: time · round button (whole route) · distance, like the new design; tools and the red stop below */}
           <div className="kw-nb-panel">
@@ -2930,7 +3209,7 @@ function App() {
       {sheet === 'along' && nav && (
         <div className="kw-sheet kw-along-sheet">
           <Grab onDown={() => setSheet('nav')} />
-          <div className="kw-place-head"><h2>لەسەر ڕێگاکەم</h2><button className="kw-icon" onClick={() => setSheet('nav')}><X size={20} /></button></div>
+          <div className="kw-place-head"><h2>لەسەر ڕێگاکەم</h2><button className="kw-icon" aria-label="داخستن" onClick={() => setSheet('nav')}><X size={20} /></button></div>
           <div className="kw-cats">{CATEGORIES.map((c) => <button key={c.id} className={along.cat?.id === c.id ? 'on' : ''} onClick={() => searchAlong(c)}>{c.emoji} {c.label}</button>)}</div>
           {along.list === 'loading' && <div className="kw-loading"><LoaderCircle className="spin" size={22} /> دەگەڕێم…</div>}
           {along.list === 'error' && <p className="kw-hint">نەدۆزرایەوە — دووبارە هەوڵ بدەرەوە.</p>}
@@ -2948,7 +3227,7 @@ function App() {
       {sheet === 'report' && (
         <div className="kw-sheet kw-report-sheet">
           <Grab onDown={() => goBack()} />
-          <div className="kw-place-head"><h2>{reportType ? reportById[reportType].label : 'چی دەبینیت؟'}</h2><button className="kw-icon" onClick={() => { setReportType(null); setSheet(nav ? 'nav' : 'home'); }}><X size={20} /></button></div>
+          <div className="kw-place-head"><h2>{reportType ? reportById[reportType].label : 'چی دەبینیت؟'}</h2><button className="kw-icon" aria-label="داخستن" onClick={() => { setReportType(null); setSheet(nav ? 'nav' : 'home'); }}><X size={20} /></button></div>
           {!reportType && (
             <div className="kw-report-grid">
               {REPORTS.map((r) => (
@@ -3023,8 +3302,19 @@ function App() {
               </div>
             </div>
             <div className="kw-setting"><span><Route size={19} /> شێوازی گەشت</span>
-              <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{m.label}</button>)}</div>
+              <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => chooseMode(k)}>{m.label}</button>)}</div>
             </div>
+            {mode === 'blind' && (
+              <div className="kw-setting kw-blind-help"><span><Accessibility size={19} /> دۆخی نابینا</span>
+                <small>ڕێگای پیادە بە دەنگ و لەرینەوە. لە کاتی ڕۆیشتندا: «لە کوێم؟» ناوی شەقام و نزیکترین شوێن دەڵێت، «ڕێگاکە لە کوێیە؟» بە قیبلەنوما ئاڕاستەکە بە کاتژمێر دەڵێت (١٢ = ڕاست لە پێشت، ٣ = لای ڕاست، ٩ = لای چەپ)، و «وەستان» پێویستی بە دوو دەستلێدانە.</small>
+                {canVibrate() ? (
+                  <>
+                    <ul className="kw-vib-list">{VIB_HELP.map(([a, b]) => <li key={b}><b>{a}</b>: {b}</li>)}</ul>
+                    <button className="kw-ghost" onClick={() => { const order = [VIB.left, VIB.right, VIB.off, VIB.ok, VIB.arrive]; let t = 0; order.forEach((v) => { setTimeout(() => buzz(v), t); t += v.reduce((a, b) => a + b, 0) + 900; }); }}>تاقیکردنەوەی لەرینەوە</button>
+                  </>
+                ) : <small>ئەم مۆبایلە یان وێبگەڕە لەرینەوە پشتگیری ناکات (بۆ نموونە ئایفۆن)، تەنها دەنگ هەیە.</small>}
+              </div>
+            )}
             <button className="kw-setting kw-sos-row" onClick={() => { closeMenu(); shareSos(); }}><span><Siren size={19} /> SOS — ناردنی شوێنی ئێستام</span><small>بۆ هەر کەسێک</small></button>
             {nav && cloud.on && (
               <button className="kw-setting" onClick={() => { closeMenu(); if (trip) flash('گەشتەکەت پێشتر بە زیندوویی هاوبەش کراوە'); else startLiveTrip(); }}><span><Share2 size={19} /> گەشتی زیندوو</span><small>{trip ? 'هاوبەش کراوە ✓' : 'هاوڕێکەت ئۆتۆمبێلەکەت دەبینێت'}</small></button>
@@ -3204,7 +3494,7 @@ function Grab({ onUp, onDown, onTap }) {
     if (s.el) { s.el.style.transition = 'transform .2s ease'; s.el.style.transform = ''; setTimeout(() => { s.el.style.transition = ''; }, 220); }
     if (s.dy > 45) onDown?.(); else if (s.dy < -35) onUp?.(); else if (Math.abs(s.dy) < 8) onTap?.();
   };
-  return <div className="kw-grab-btn" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} role="button" aria-label="ڕاکێشان"><span className="kw-grab" /></div>;
+  return <div className="kw-grab-btn" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} aria-hidden="true"><span className="kw-grab" /></div>;
 }
 
 // swipe a side drawer to the right to close it

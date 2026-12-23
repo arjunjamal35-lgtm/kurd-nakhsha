@@ -14,17 +14,18 @@ const CHIME_OF = (type) => (type === 'camera' ? 'camera' : type === 'bump' ? 'bu
  *         along (where the car is now), reports (live reports), alerted (ids already warned about) }
  * Returns { prompts, hazards }, each item { id, at, until?, keys, covers?, chime? }.
  */
-export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said = {}, along = 0, reports = [], alerted = {} }) {
+export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said = {}, along = 0, reports = [], alerted = {}, blind = null }) {
   const prompts = [];
   const steps = route.steps || [];
   const car = route.mode === 'car';
+  // v82: blind: { nearLead, okEvery } — the «نابینا» mode's own words, plus "you are on the right path" and crossings
   const add = (p) => { if (!said[p.id] && p.at + (p.until ?? 60) >= along) prompts.push(p); };
   for (let i = 1; i < steps.length; i++) {
     const next = steps[i];
     const key = stepKey(route, next, i);
     if (next.maneuver?.type === 'arrive') { // one calm prompt near the end; "you have arrived" is said on arrival
-      const lead = car ? 400 : 80;
-      add({ id: key + 'a', at: Math.max(0, next.along - lead), until: Math.min(lead, next.along), keys: ['arrive_soon'] });
+      const lead = blind ? blind.nearLead : car ? 400 : 80;
+      add({ id: key + 'a', at: Math.max(0, next.along - lead), until: Math.min(lead, next.along), keys: [blind ? 'b_near' : 'arrive_soon'] });
       continue;
     }
     // the page picks "after N metres" once, when this turn becomes the next one (just after the turn before)
@@ -33,10 +34,10 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     const t = ladder.find((x) => x <= seg + 15) || 0;
     const near = cfg.near;
     const after = steps[i + 1];
-    const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < 200;
+    const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < (blind ? 40 : 200);
     // first prompt: "after 300 m, turn left" (only while still more than 1.6 × near from the turn)
     if (t && t + 12 > near * 1.6) {
-      add({ id: key + 'f', at: next.along - (t + 12), until: t + 12 - near * 1.6, keys: [distKey(t), ...maneuverKeys(next)], covers: t <= 150 ? [key + 'n'] : [] });
+      add({ id: key + 'f', at: next.along - (t + 12), until: t + 12 - near * 1.6, keys: [distKey(t), ...maneuverKeys(next)], covers: t <= 150 && !blind ? [key + 'n'] : [] });
     }
     // at the turn: "turn left" (…"then turn right" when the next turn follows within 200 m)
     add({
@@ -46,6 +47,17 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     });
   }
   // (the first turn may already be said when the trip started: it is then in `said`)
+  if (blind) {
+    // the same ids the page uses (main.jsx, blindTick), so nothing is said twice when the screen is locked or opened
+    const total = route.distance ?? route.cum[route.cum.length - 1];
+    const turns = steps.slice(1).map((st) => st.along);
+    for (let k = 1; k * blind.okEvery < total - 30; k++) {
+      const a = k * blind.okEvery;
+      if (turns.some((t) => Math.abs(t - a) < 30) || (route.junctions || []).some((j) => Math.abs(j - a) < 20)) continue;
+      add({ id: `ok:${k}`, at: a, until: 25, keys: ['on_path'] });
+    }
+    for (const j of route.junctions || []) add({ id: `j:${j}`, at: Math.max(0, j - 15), until: 12, keys: ['junction'] });
+  }
   const hazards = [];
   let lastBump = -1e9;
   const seen = new Set();

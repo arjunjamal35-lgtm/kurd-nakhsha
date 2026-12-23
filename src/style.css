@@ -184,7 +184,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .kw-mic { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--text); }
 .kw-icon.rec { color: #ef4444; animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: .4; } }
-.kw-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 10px; }
+.kw-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 10px; } /* v82: car, walking, blind */
 .kw-modes button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border-radius: 14px; background: var(--bg2); font-weight: 700; font-size: 14px; border: 2px solid transparent; }
 .kw-modes button b { font-size: 13px; color: var(--muted); font-weight: 700; }
 .kw-modes button.on { border-color: var(--blue); background: rgba(26,140,255,.08); color: var(--blue); }
@@ -747,3 +747,27 @@ input { -webkit-user-select: text; user-select: text; }
   .kw-style-pop { border-radius: 22px; max-height: calc(100dvh - 16px); overflow-y: auto; }
   .kw-pick-top { left: max(14px, env(safe-area-inset-left)); right: calc(min(380px, 48vw) + 20px + env(safe-area-inset-right)); width: auto; }
 }
+
+/* ---------- v82: «نابینا» (blind) walking mode: big buttons that TalkBack reads, high contrast ---------- */
+.kw-blind-home { position: absolute; z-index: 615; top: calc(76px + var(--safe-t)); left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); display: flex; flex-wrap: wrap; gap: 8px; }
+.kw-blind-home > .kw-blind-btn { flex: 1 1 0; min-width: 0; }
+.kw-blind-btn { min-height: 76px; border-radius: 20px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); border: 2px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; font-size: 16px; font-weight: 800; line-height: 1.3; text-align: center; }
+.kw-blind-btn:active { transform: scale(.97); }
+.kw-blind-btn:focus-visible { outline: 4px solid #facc15; outline-offset: 2px; }
+.kw-blind-btn.main { background: var(--blue); color: #fff; border-color: var(--blue); }
+.kw-blind-btn.stop { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+.dark .kw-blind-btn.stop { background: #4a1f25; color: #fecaca; border-color: #7f1d1d; }
+.kw-blind-btn.rec { background: #dc2626; color: #fff; border-color: #dc2626; }
+.kw-blind-said { grid-column: 1 / -1; flex: 1 0 100%; margin: 0; padding: 10px 12px; border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); font-size: 16px; font-weight: 700; line-height: 1.7; }
+.kw-navbar.kw-blind-nav { flex-direction: column; align-items: stretch; gap: 10px; }
+.kw-blind-nav .kw-blind-said { box-shadow: none; background: var(--bg2); }
+.kw-blind-next { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.5; }
+.kw-blind-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.kw-blind-grid .kw-blind-btn { box-shadow: none; min-height: 84px; font-size: 17px; }
+.kw-blind .kw-turn-text strong { font-size: 1.2em; }
+.kw-blind .kw-go { min-height: 60px; font-size: 18px; }
+.kw-blind-go { background: #0b5ed7; }
+.kw-blind-help { flex-direction: column; align-items: stretch !important; gap: 8px; }
+.kw-blind-help small { line-height: 1.8; white-space: normal; max-width: none; overflow: visible; }
+.kw-vib-list { margin: 0; padding: 0 18px 0 0; font-size: 13px; line-height: 1.9; }
+.kw-blind-help .kw-ghost { margin-top: 4px; height: 46px; justify-content: center; }

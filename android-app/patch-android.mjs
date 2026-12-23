@@ -13,6 +13,7 @@ const perms = [
   'android.permission.RECORD_AUDIO',
   'android.permission.MODIFY_AUDIO_SETTINGS',
   'android.permission.BLUETOOTH',
+  'android.permission.VIBRATE', // v82: vibration in the «نابینا» mode (the page and KnNav)
 ];
 const add = perms.filter((p) => !x.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join('\n');
 x = x.replace(/(\s*)<application/, `\n${add}\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />$1<application`);

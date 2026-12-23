@@ -59,6 +59,7 @@ public class KnNav extends Plugin {
         boolean speed; // v66: a speed-limit prompt (not one of the page's own ids)
         boolean free;  // v73: from free driving (watch), uses its own clips and voice route
         String spot;   // v73: the report it is about (dropped if the car passed it while waiting)
+        long[] vib = new long[0]; // v82: the «نابینا» mode: vibration pattern (vibrate, pause, vibrate … in ms)
     }
 
     // v73: free driving: the reports around the car, how close each one is, and the roads with a speed limit
@@ -93,6 +94,7 @@ public class KnNav extends Plugin {
     private final Set<String> said = new HashSet<>();           // prompt ids said here since the page last asked
     private int offCount;
     private boolean offSaid, arrived;
+    private long[] vibOff = new long[0], vibArrive = new long[0]; // v82: the «نابینا» mode's vibrations for these two
 
     // v66: speed limits of the roads ahead on the route (from the page), so the speed warnings also work locked
     private double[] limFrom = new double[0], limTo = new double[0];
@@ -279,6 +281,8 @@ public class KnNav extends Plugin {
         announceOn = p.optBoolean("announce", true);
         if (p.has("limitSaid")) limSaid = p.optInt("limitSaid", limSaid);
         speedingText = p.optString("speedingText", "");
+        vibOff = longs(p.optJSONArray("vibOff"));
+        vibArrive = longs(p.optJSONArray("vibArrive"));
         if (newRoute) { said.clear(); main.post(queue::clear); } // v67: the queue is only touched on the main thread
         armed = p.optBoolean("on", true) && lat.length >= 2;
     }
@@ -386,6 +390,7 @@ public class KnNav extends Plugin {
         x.hazard = hazard;
         x.until = o.optDouble("until", hazard ? 0 : 60);
         x.limit = o.optInt("limit", 0);
+        x.vib = longs(o.optJSONArray("vib"));
         JSONArray cv = o.optJSONArray("covers");
         x.covers = new String[cv == null ? 0 : cv.length()];
         for (int j = 0; j < x.covers.length; j++) x.covers[j] = cv.getString(j);
@@ -595,7 +600,7 @@ public class KnNav extends Plugin {
         if (d > offRoute) {
             if (++offCount >= 3 && !offSaid) {
                 offSaid = true;
-                Prompt p = new Prompt(); p.id = "rerouting"; p.keys = new String[] { "rerouting" }; p.text = ""; p.chime = "";
+                Prompt p = new Prompt(); p.id = "rerouting"; p.keys = new String[] { "rerouting" }; p.text = ""; p.chime = ""; p.vib = vibOff;
                 due.add(p);
                 notifyListeners("offroute", new JSObject());
             }
@@ -609,7 +614,7 @@ public class KnNav extends Plugin {
         if (remaining < arriveDist * 0.7 || dist(la, lo, lat[lat.length - 1], lon[lon.length - 1]) < arriveDist) {
             arrived = true;
             speedMps = 0; // v78: the phone is no longer kept awake for the trip once it has arrived
-            Prompt p = new Prompt(); p.id = "arrive"; p.keys = new String[] { "arrive" }; p.text = ""; p.chime = "";
+            Prompt p = new Prompt(); p.id = "arrive"; p.keys = new String[] { "arrive" }; p.text = ""; p.chime = ""; p.vib = vibArrive;
             due.add(p);
             said.add("arrive");
             return due;
@@ -731,7 +736,31 @@ public class KnNav extends Plugin {
         return list;
     }
 
+    /** v82: a vibration pattern from the page (at most 12 parts of at most 2 s each). */
+    private static long[] longs(JSONArray a) {
+        if (a == null) return new long[0];
+        int n = Math.min(12, a.length());
+        long[] out = new long[n];
+        for (int i = 0; i < n; i++) out[i] = Math.max(0, Math.min(2000, a.optLong(i, 0)));
+        return out;
+    }
+
+    /** v82: vibrates (the page's patterns start with a vibration, Android's with a pause). Needs the VIBRATE permission. */
+    private void buzz(long[] pattern) {
+        if (pattern == null || pattern.length == 0) return;
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            long[] w = new long[pattern.length + 1];
+            w[0] = 0;
+            System.arraycopy(pattern, 0, w, 1, pattern.length);
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createWaveform(w, -1));
+            else v.vibrate(w, -1);
+        } catch (Exception ignored) { }
+    }
+
     private void say(Prompt p) {
+        if (p.vib != null && p.vib.length > 0) { final long[] vb = p.vib; main.post(() -> buzz(vb)); }
         main.post(() -> {
             queue.add(p);
             if (queue.size() > 4) queue.remove(0); // never fall far behind the car
