@@ -55,7 +55,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '85'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '86'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 19; // v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1618,7 +1618,10 @@ function App() {
         if (r.status === 501 || r.status === 404) { setListening(false); setSearching(false); return browserVoice(); } // not set up yet
         const d = await r.json();
         if (d.text) setQuery(d.text);
-        else flash(r.ok ? 'هیچ وشەیەک نەناسرایەوە، دووبارە هەوڵ بدەرەوە' : 'کێشە لە ناسینەوەی دەنگ', 'err');
+        else flash(r.ok ? 'هیچ وشەیەک نەناسرایەوە، دووبارە هەوڵ بدەرەوە'
+          : r.status === 429 ? 'زۆر گەڕانی دەنگیت کرد، کەمێکی تر هەوڵ بدەرەوە'
+          : r.status === 402 ? 'خولەکەکانی گەڕانی دەنگی ئەم مانگە تەواو بوون'
+          : r.status === 401 ? 'کلیلی گەڕانی دەنگی هەڵەیە' : 'کێشە لە ناسینەوەی دەنگ', 'err');
       } catch { flash('کێشەی ئینتەرنێت هەیە', 'err'); }
       setListening(false); setSearching(false);
     };
