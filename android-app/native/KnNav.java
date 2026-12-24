@@ -66,7 +66,7 @@ public class KnNav extends Plugin {
 
     // v73: free driving: the reports around the car, how close each one is, and the roads with a speed limit
     static final class Spot { String id; double lat, lon; String[] keys; String text, chime; int limit; boolean bump; }
-    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedSpeed; }
+    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedSpeed; double[] offs = new double[4]; int nOffs; }
     static final class Way { double[] la, lo; int fwd, bwd, lim; double s, n, w, e; }
     private boolean watchOn;
     private String watchVoice = "auto";
@@ -427,7 +427,7 @@ public class KnNav extends Plugin {
         if (p.has("speedingText")) speedingText = p.optString("speedingText", "");
         if (p.has("limitSaid")) fLimSaid = p.optInt("limitSaid", fLimSaid);
         watchOn = p.optBoolean("on", true);
-        if (!watchOn) { spots.clear(); tracks.clear(); }
+        if (!watchOn) { spots.clear(); tracks.clear(); pN = 0; }
     }
 
     /** The sound files handed over as data (written to dir) or as https addresses. */
@@ -537,6 +537,48 @@ public class KnNav extends Plugin {
     /* ---------------- v73: free driving (no route) ---------------- */
 
     /** The same rules as the page's own warnings without a route (main.jsx, "proximity alerts"). */
+    // v92: the car's own recent path (lat, lon, metres driven), to know its heading and how much it is turning
+    final double[] pLa = new double[60], pLo = new double[60], pS = new double[60];
+    int pN;
+
+    void pathAdd(double la, double lo) {
+        if (pN > 0) {
+            double step = dist(pLa[pN - 1], pLo[pN - 1], la, lo);
+            if (step <= 3) return;
+            if (step > 300) pN = 0; // a jump (tunnel, GPS back): start again
+            else {
+                double s0 = pS[pN - 1] + step;
+                if (pN == pLa.length) { System.arraycopy(pLa, 1, pLa, 0, pN - 1); System.arraycopy(pLo, 1, pLo, 0, pN - 1); System.arraycopy(pS, 1, pS, 0, pN - 1); pN--; }
+                pLa[pN] = la; pLo[pN] = lo; pS[pN] = s0; pN++;
+                return;
+            }
+        }
+        pLa[pN] = la; pLo[pN] = lo; pS[pN] = 0; pN++;
+    }
+
+    /** The same as pathState in alertgeo.js: { heading, turning 1/m } from two chords of about 60 m, or null. */
+    double[] pathState() {
+        if (pN < 3) return null;
+        int n = pN - 1, i40 = -1, i80 = -1;
+        for (int i = n - 1; i >= 0; i--) {
+            double ds = pS[n] - pS[i];
+            if (i40 < 0 && ds >= 60) i40 = i;
+            if (i40 >= 0 && pS[i40] - pS[i] >= 60) { i80 = i; break; }
+        }
+        if (i40 < 0 || pS[n] - pS[i40] > 200) return null;
+        double b2 = bearing(pLa[i40], pLo[i40], pLa[n], pLo[n]);
+        if (i80 < 0 || pS[i40] - pS[i80] > 200) return new double[] { b2, 0 };
+        double b1 = bearing(pLa[i80], pLo[i80], pLa[i40], pLo[i40]);
+        double dh = ((b2 - b1 + 540) % 360) - 180;
+        double len = (pS[n] - pS[i80]) / 2;
+        if (Math.abs(dh) > 40) {
+            int j = -1;
+            for (int i = 0; i <= n; i++) if (pS[n] - pS[i] <= 30) { j = i; break; }
+            return new double[] { j >= 0 && j < n ? bearing(pLa[j], pLo[j], pLa[n], pLo[n]) : b2, 0 };
+        }
+        return new double[] { (b2 + dh / 2 + 360) % 360, Math.abs(dh) < 10 ? 0 : Math.toRadians(dh) / len };
+    }
+
     List<Prompt> freeStep(double la, double lo, double speed, double gpsBearing, long now) {
         List<Prompt> due = new ArrayList<>();
         // speed: from the GPS, or worked out from the last fixes (some phones never give it)
@@ -554,7 +596,11 @@ public class KnNav extends Plugin {
         double kmh = Math.round(freeSpeed * 3.6);
         boolean moving = kmh >= 8;
         double alertDist = Math.max(300, Math.min(700, (kmh / 3.6) * 16));
+        double pointDist = Math.max(150, Math.min(600, (kmh / 3.6) * 10)); // v92: cameras and bumps, as roadPointDist
         double hd = Double.isNaN(heading) ? 0 : heading;
+        pathAdd(la, lo);
+        double[] ps = moving ? pathState() : null;
+        double carH = ps != null ? ps[0] : hd, k = ps != null ? ps[1] : 0;
         double kx = Math.cos(Math.toRadians(la)) * 111320.0;
         for (Spot s : spots) {
             // quick box first: nothing farther than about 1.3 km is looked at closely
@@ -568,14 +614,15 @@ public class KnNav extends Plugin {
             if (d < tr.min) tr.min = d;
             if (!tr.passed && tr.min < 80 && d > tr.min + 30) tr.passed = true; // came close, now moving away
             if (tr.passed || !moving) continue;
-            double diff = Math.abs(((bearing(la, lo, s.lat, s.lon) - hd + 540) % 360) - 180);
-            double along = d * Math.cos(Math.toRadians(diff));
-            double cross = Math.abs(d * Math.sin(Math.toRadians(diff)));
+            boolean roadPoint = s.bump || "camera".equals(s.chime);
+            double b = bearing(la, lo, s.lat, s.lon);
+            double diff = Math.abs(((b - hd + 540) % 360) - 180);
+            double sdiff = ((b - (roadPoint ? carH : hd) + 540) % 360) - 180;
             double ahead = -1;
             if (diff > 110 && d < 150 && kmh >= 15) tr.passed = true; // it is behind the car
-            else if (diff < 40 && along > 10 && cross < Math.max(60, along * 0.4) && (Double.isNaN(last) || d < last + 3)) ahead = d;
-            else if (diff < 65 && d < 300 && along > 10 && cross < 40 && !Double.isNaN(last) && d < last - 1) ahead = d; // on a bend
-            if (ahead < 0 || ahead > alertDist) continue;
+            // v92: a camera or bump must be on the road the car is on, over the last few fixes (as the page, alertgeo.js)
+            else if (aheadOnRoad(d, roadPoint ? sdiff : diff, last, kmh, roadPoint, s.bump, k, tr)) ahead = d;
+            if (ahead < 0 || ahead > (roadPoint ? pointDist : alertDist)) continue;
             if (!tr.alerted) {
                 tr.alerted = true;
                 said.add("h:" + s.id);
@@ -598,6 +645,39 @@ public class KnNav extends Plugin {
         }
         freeLimits(due, la, lo, kmh, hd, now);
         return due;
+    }
+
+    /** v92: is a report ahead of the car on the road it is driving (no route)? The same rule as the page (alertgeo.js):
+     *  a camera or bump must lie almost on the path the car follows (straight on, or along its bend), so side streets
+     *  and parallel roads stay quiet. sdiff: -180..180, + = to the right; k: turning, 1/m, + = right. */
+    static boolean aheadOnRoad(double d, double sdiff, double last, double kmh, boolean roadPoint, boolean bump, double k, Track tr) {
+        double diff = Math.abs(sdiff);
+        double along = d * Math.cos(Math.toRadians(sdiff));
+        double side = d * Math.sin(Math.toRadians(sdiff));
+        boolean nearing = Double.isNaN(last) || d < last + 2;
+        if (!roadPoint) {
+            double cross = Math.abs(side);
+            if (diff < 40 && along > 10 && cross < Math.max(60, along * 0.4) && nearing) return true;
+            return diff < 65 && d < 300 && along > 10 && cross < 40 && !Double.isNaN(last) && d < last - 1;
+        }
+        boolean slow = (!bump && kmh < 20) || (bump && kmh < 10);
+        if (slow || along <= 10 || !nearing || diff >= 45) { if (tr != null) tr.nOffs = 0; return false; }
+        double kk = Math.max(-1 / 60.0, Math.min(1 / 60.0, k));
+        double a = Math.min(along, 120);
+        double off = Math.abs(side - a * a * kk / 2);
+        double tol = 13 + Math.min(along, 200) * 0.03;
+        if (tr == null) return off < tol;
+        if (tr.nOffs < 4) tr.offs[tr.nOffs++] = off;
+        else { System.arraycopy(tr.offs, 1, tr.offs, 0, 3); tr.offs[3] = off; }
+        if (along > 200) {
+            if (tr.nOffs < 4) return false;
+            for (int i = 0; i < 4; i++) if (tr.offs[i] >= tol) return false;
+            return true;
+        }
+        if (tr.nOffs < 3) return false;
+        double[] m = java.util.Arrays.copyOf(tr.offs, tr.nOffs);
+        java.util.Arrays.sort(m);
+        return m[tr.nOffs / 2] < tol;
     }
 
     /** v73: the speed limit of the road the car is on (roads the page had fetched), said and warned as the page does. */

@@ -71,7 +71,7 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     if (!rep || !rep.pos || alerted[rep.id]) continue;
     if (!near.has(cellOf(rep.pos[0], rep.pos[1]))) continue;
     const rs = snapToLine(rep.pos, route.coords, route.cum, 0);
-    if (rs.dist >= 35 || rs.along <= along) continue;
+    if (rs.dist >= (rep.type === 'camera' || rep.type === 'bump' ? 22 : 35) || rs.along <= along) continue; // v92: a camera or bump 22 m from the route is on another road
     const id = 'h:' + rep.id;
     if (seen.has(id)) continue;
     seen.add(id);

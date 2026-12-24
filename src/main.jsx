@@ -12,6 +12,7 @@ import {
 import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
+import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist } from './alertgeo.js';
 import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms, pickIndex, PICK_WORDS } from './voicefix.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
@@ -31,7 +32,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.19'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.20'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -56,10 +57,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '91'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '92'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 21; // v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 22; // v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -2027,19 +2028,26 @@ function App() {
     if (set === 'error') { goWhenReady.current = 0; say(['txt:ڕێگا نەدۆزرایەوە، دووبارە هەوڵ بدەرەوە'], { interrupt: true, force: true }); return; }
     if (Array.isArray(set) && set.length) { goWhenReady.current = 0; startNav(false, set[0]); }
   }, [routeSets]); // eslint-disable-line
-  // v82: blind mode: what a search found is read out (once for each time the person asked to search)
+  // v82: blind mode: what a search found is read out. v92: every time the results of a new search are in, also for a
+  // typed search (then only once the person has stopped typing for a moment, not after the first two letters)
+  const typedAt = useRef(0);
+  const readKey = useRef('');
   useEffect(() => {
-    if (mode !== 'blind' || sheet !== 'search' || searching || !blindAnnounce.current || Date.now() - blindAnnounce.current > 90000 || query.trim().length < 2) return;
+    if (mode !== 'blind' || sheet !== 'search' || searching || listening || query.trim().length < 2) return;
+    const key = `${query.trim()}|${results.slice(0, 3).map((x) => x.id).join(',')}|${results.length}`;
+    if (key === readKey.current) return;
+    const typing = Date.now() - typedAt.current < 4000;
     const t = setTimeout(() => {
+      readKey.current = key;
       blindAnnounce.current = 0;
       if (!results.length) { say([`txt:بۆ ${query.trim()} هیچ شوێنێک نەدۆزرایەوە`], { interrupt: true, force: true }); return; } // v88: says what was searched (a voice search may have heard it wrong)
       const list = results.slice(0, 3);
       const top = list.map((x, i) => `${PICK_WORDS[i]}: ${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ');
       lastRead.current = { at: Date.now(), list };
       say([`txt:بۆ ${query.trim()}، ${results.length} ئەنجام دۆزرایەوە. ${top}`, ...(sttOn || SR ? ['pick_hint'] : [])], { interrupt: true, force: true });
-    }, 700);
+    }, typing ? 1800 : 700);
     return () => clearTimeout(t);
-  }, [results, searching, query]); // eslint-disable-line
+  }, [results, searching, query, listening, sheet]); // eslint-disable-line
 
   // a location someone sent: open it on the map (asks first if a trip is running)
   const lastIncoming = useRef({ url: '', t: 0 });
@@ -2292,8 +2300,15 @@ function App() {
   // never once they are passed, and drop a queued warning if the car passed before it could play
   const [nearAlert, setNearAlert] = useState(null);
   const passTrack = useRef({}); // id -> { last, min, passed }
+  const carTrack = useRef([]); // v92: the last fixes { p, h, s }, to know how much the car is turning
   useEffect(() => {
     if (!pos) return;
+    const T = carTrack.current, lastT = T[T.length - 1];
+    const step = lastT ? haversine(lastT.p, pos) : 0;
+    if (!lastT || step > 3) { T.push({ p: pos, s: (lastT?.s || 0) + step }); if (T.length > 60) T.shift(); }
+    if (step > 300) T.splice(0, T.length - 1); // a jump (tunnel, GPS back): start again
+    const ps = speed >= 8 ? pathState(T) : null; // the car's own path: steadier heading, and how sharp the bend is
+    const carH = ps ? ps.h : heading, k = ps ? ps.k : 0;
     const moving = !!nav || demo || speed >= 8;
     const alertDist = Math.max(ALERT_RADIUS, Math.min(700, (speed / 3.6) * 16));
     const r = nav?.route;
@@ -2316,18 +2331,17 @@ function App() {
       if (onRoute) {
         const rs = snapToLine(rep.pos, r.coords, r.cum, snap.index);
         const a = rs.along - snap.along;
-        if (rs.dist < 35 && a > 0) ahead = a;
-        else if (rs.dist < 35 && a < -15 && d < 200) tr.passed = true; // already behind us on the route
+        const tol = ROUTE_TOL(rep.type); // v92: a camera or bump 22 m or more from the route is on another road
+        if (rs.dist < tol && a > 0) ahead = a;
+        else if (rs.dist < tol && a < -15 && d < 200) tr.passed = true; // already behind us on the route
       } else {
-        const diff = Math.abs(((bearing(pos, rep.pos) - heading + 540) % 360) - 180);
-        const along = d * Math.cos((diff * Math.PI) / 180);
-        const cross = Math.abs(d * Math.sin((diff * Math.PI) / 180));
+        const sdiff = ((bearing(pos, rep.pos) - (ROAD_POINT.has(rep.type) ? carH : heading) + 540) % 360) - 180;
+        const diff = Math.abs(sdiff);
         if (diff > 110 && d < 150 && speed >= 15) tr.passed = true; // it is behind the car
-        else if (diff < 40 && along > 10 && cross < Math.max(60, along * 0.4) && (last == null || d < last + 3)) ahead = d;
-        // v46: on a bend the camera can sit more to the side; when it is close and we are getting nearer, still warn
-        else if (diff < 65 && d < 300 && along > 10 && cross < 40 && last != null && d < last - 1) ahead = d;
+        // v92: a camera or bump must be on the road the car is on (see alertgeo.js), over the last few fixes
+        else if (aheadOnRoad({ d, sdiff, last, kmh: speed, type: rep.type, k }, tr)) ahead = d;
       }
-      if (ahead == null || ahead > alertDist) continue;
+      if (ahead == null || ahead > (!onRoute && ROAD_POINT.has(rep.type) ? roadPointDist(speed) : alertDist)) continue;
       if (!closest || ahead < closest.dist) closest = { rep, dist: ahead };
       const stillAhead = () => !passTrack.current[rep.id]?.passed;
       if (!alerted.current[rep.id]) {
@@ -2922,7 +2936,7 @@ function App() {
       case 'saved': setSheet('home'); return true;
       case 'favs': setSheet('home'); return true;
       case 'arrived': stopNav(); return true;
-      case 'nav': flash('بۆ وەستاندنی ڕێنیشاندان دوگمەی ✕ دابگرە', 'warn'); return true;
+      case 'nav': if (nav?.route?.blind) blindStop(); else flash('بۆ وەستاندنی ڕێنیشاندان دوگمەی ✕ دابگرە', 'warn'); return true; // v92: blind mode: back twice stops, as the stop button does
       default:
         if (homeMode !== 'normal' && homeMode !== 'hidden') { setHomeMode('normal'); return true; }
         return 'exit';
@@ -2947,7 +2961,7 @@ function App() {
       if (r === 'exit') {
         if (Date.now() - armed < 2000) { history.back(); return; }
         armed = Date.now();
-        setToast({ text: 'بۆ داخستنی ئەپ، دووبارە بگەڕێوە', kind: 'warn', t: Date.now() });
+        flash('بۆ داخستنی ئەپ، دووبارە بگەڕێوە', 'warn'); // v92: also said in the blind mode
       }
       try { history.pushState({ kn: 1 }, ''); } catch { /* ignore */ }
     };
@@ -3262,8 +3276,10 @@ function App() {
         <div className="kw-full">
           <div className="kw-full-head">
             <button className="kw-icon" onClick={() => { setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
-            <div className="kw-input"><Search size={19} /><input autoFocus={!listening} value={query} onChange={(e) => { setQuery(e.target.value); setVoiceHeard(null); }} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
-              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label="گەڕانی دەنگی"><Mic size={18} /></button> : null}
+            <div className="kw-input"><Search size={19} /><input autoFocus={!listening} value={query} onChange={(e) => { typedAt.current = Date.now(); setQuery(e.target.value); setVoiceHeard(null); }} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
+              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : null}
+              {/* v92: in the blind mode the voice search button stays also when there is text, so "say first / second / third" works on the results page */}
+              {(!query || mode === 'blind') && (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label="گەڕانی دەنگی"><Mic size={18} /></button> : null}
             </div>
           </div>
           <div className="kw-full-body">
