@@ -57,7 +57,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '92'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '93'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 22; // v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1675,7 +1675,7 @@ function App() {
     if (!SR) { flash('ئەم مۆبایلە گەڕانی دەنگی پشتگیری ناکات', 'err'); return; }
     const rec = new SR();
     rec.lang = 'ckb-IQ'; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e) => { const t = e.results[0][0].transcript; if (voicePick(t)) return; setQuery(t); setSheet('search'); }; // v89: «یەکەم»…
+    rec.onresult = (e) => { const t = e.results[0][0].transcript; if (voicePick(t)) return; readKey.current = ''; setQuery(t); setSheet('search'); }; // v89: «یەکەم»…
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
     setListening(true); setSheet('search');
@@ -1716,6 +1716,7 @@ function App() {
           if (sug[0] && sug[0].s >= 0.8) { q = sug[0].name; sug = sug.slice(1); }
           const shown = cleanHeard(heard);
           setVoiceHeard({ heard: shown, q, sug: [...(shown !== q && q.length ? [{ name: isLatinOnly(heard) ? cleanHeard(latinToSorani(heard)) : shown }] : []), ...sug].filter((x, i, a) => x.name && x.name !== q && a.findIndex((y) => y.name === x.name) === i).slice(0, 3) });
+          readKey.current = ''; // v93: a new voice search is read out even when it finds the same as the last one
           setQuery(q || heard);
         }
         else flash(r.ok ? 'هیچ وشەیەک نەناسرایەوە، دووبارە هەوڵ بدەرەوە'
@@ -2033,7 +2034,10 @@ function App() {
   const typedAt = useRef(0);
   const readKey = useRef('');
   useEffect(() => {
-    if (mode !== 'blind' || sheet !== 'search' || searching || listening || query.trim().length < 2) return;
+    // v93: once the search is left or its words are cleared, the next search is a new one and is read out, also when it
+    // finds the same places (saying «ماڵ» every day); within one search the same results are still not repeated
+    if (sheet !== 'search' || query.trim().length < 2) { readKey.current = ''; return; }
+    if (mode !== 'blind' || searching || listening) return;
     const key = `${query.trim()}|${results.slice(0, 3).map((x) => x.id).join(',')}|${results.length}`;
     if (key === readKey.current) return;
     const typing = Date.now() - typedAt.current < 4000;
