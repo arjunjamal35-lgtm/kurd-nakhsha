@@ -5,7 +5,8 @@
 const STATIC = 'kn-static-v3'; // v67: new name, so a download page wrongly kept as "/" is thrown away
 const DATA = 'kn-data-v1';
 const TILES = 'kn-tiles-v1';
-const KEEP = [STATIC, DATA, TILES];
+// v94: the Kurdish voice of the blind mode is kept by the page itself (kuvoice.js); these must survive an update
+const KEEP = [STATIC, DATA, TILES, 'kn-kv-model', 'kn-kv-audio'];
 const MAX_TILES = 6000;
 const MAX_STATIC = 400;
 const MAX_PREFETCH = 3000; // v52: was 5,000; OpenFreeMap allows 3,000 per download
@@ -88,6 +89,9 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   const p = url.pathname;
   if (p.endsWith('.apk')) return; // v74: the app file is not kept in the phone's cache
+  // v94: the Kurdish voice's program files: from the copy the page saved when the voice was downloaded (works offline);
+  // the model itself is read by the page in pieces, never through here
+  if (p.startsWith('/kv/')) { if (!p.endsWith('.onnx')) e.respondWith(caches.open('kn-kv-model').then((c) => c.match(req)).then((hit) => hit || fetch(req))); return; }
   // v67: only the app's own page is kept as "/" (opening download.html used to replace it, so the app opened
   // offline showed the download page); other pages are kept under their own address
   if (req.mode === 'navigate') { e.respondWith(networkFirst(req, STATIC, p === '/' || p === '/index.html' ? '/' : undefined)); return; }

@@ -208,6 +208,21 @@ function tts(text, token) {
   });
 }
 
+// v94: the Kurdish voice of the blind mode (kuvoice.js): main.jsx sets this while that mode is on and the voice is
+// downloaded. It gives a ready WAV for a sentence, or null (then the old voice says it and the Kurdish one is made for
+// next time). Recorded clips always come first and are not touched.
+let kurdish = null;
+export function setKurdishVoice(fn) { kurdish = typeof fn === 'function' ? fn : null; }
+async function sayText(text, token) {
+  if (kurdish && text) {
+    let b = null;
+    try { b = await Promise.race([kurdish(text), new Promise((r) => setTimeout(() => r(null), 400))]); } catch { b = null; }
+    if (token !== queueToken) return;
+    if (b) { const u = URL.createObjectURL(b); try { const ok = await playUrl(u, token); if (ok) return; } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); } }
+  }
+  await tts(text, token);
+}
+
 let chain = Promise.resolve();
 let generation = 0;
 
@@ -226,11 +241,11 @@ async function playKeys(keys, useTts) {
   const DIST = /^(in_|then$)/;
   const action = keys.find((k) => !DIST.test(k));
   const actionMissing = action && !hasClip(action);
-  if (actionMissing && useTts) { await tts(keys.map(phrase).filter(Boolean).join('، '), token); return; }
+  if (actionMissing && useTts) { await sayText(keys.map(phrase).filter(Boolean).join('، '), token); return; }
   if (keys.some((k) => hasClip(k))) {
     for (const k of keys) {
       const url = local.get(k) || shipped.get(k);
-      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && phrase(k)) await tts(phrase(k), token); }
+      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && phrase(k)) await sayText(phrase(k), token); }
       if (token !== queueToken) return;
     }
     return;
@@ -239,12 +254,12 @@ async function playKeys(keys, useTts) {
   for (const k of keys) {
     const url = local.get(k) || shipped.get(k);
     if (url) {
-      if (missing.length && useTts) await tts(missing.splice(0).join('، '), token);
+      if (missing.length && useTts) await sayText(missing.splice(0).join('، '), token);
       await playUrl(url, token);
     } else if (phrase(k)) missing.push(phrase(k));
     if (token !== queueToken) return;
   }
-  if (missing.length && useTts) await tts(missing.join('، '), token);
+  if (missing.length && useTts) await sayText(missing.join('، '), token);
 }
 
 // say(['in_300','right']) — plays clips one after another.
@@ -350,8 +365,12 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
   const action = keys.find((k) => !DIST.test(k));
   // same rule as the web player: never mix a recorded Kurdish part with a machine-read part
   if (action && !hasClip(action)) {
+    const text = keys.map(phrase).filter(Boolean).join('، ');
+    // v94: the blind mode's Kurdish voice, when this sentence is ready, goes the same way (car / Bluetooth / loudspeaker)
+    const k = kurdish && useTts ? await Promise.race([kurdish(text).catch(() => null), new Promise((r) => setTimeout(() => r(null), 400))]) : null;
+    if (k) { const b64 = await blobB64(k); if (b64) { items.push({ b64, ext: 'wav' }); return items; } }
     if (!useTts || !ttsOk) return items.length ? items : null;
-    items.push({ text: keys.map(phrase).filter(Boolean).join('، ') });
+    items.push({ text });
     return items;
   }
   for (const k of keys) {

@@ -1,11 +1,11 @@
 {
   "name": "kurd-nakhsha",
   "private": true,
-  "version": "93.0.0",
+  "version": "95.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "node scripts/voice-list.mjs && vite build",
+    "build": "node scripts/voice-list.mjs && vite build && node scripts/kv-files.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "voice": "node scripts/voice-list.mjs"
   },
@@ -15,7 +15,8 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "firebase": "11.10.0",
-    "pmtiles": "4.5.0"
+    "pmtiles": "4.5.0",
+    "onnxruntime-web": "1.22.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",

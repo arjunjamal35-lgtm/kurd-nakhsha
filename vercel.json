@@ -1,6 +1,21 @@
 {
   "functions": {
-    "api/hazards.js": { "maxDuration": 60 },
-    "api/overpass.js": { "maxDuration": 30 }
-  }
+    "api/hazards.js": {
+      "maxDuration": 60
+    },
+    "api/overpass.js": {
+      "maxDuration": 30
+    }
+  },
+  "headers": [
+    {
+      "source": "/kv/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ]
 }

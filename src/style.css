@@ -780,3 +780,12 @@ input { -webkit-user-select: text; user-select: text; }
 
 /* v91: text only for screen readers */
 .kw-sr { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* v94: the Kurdish voice (blind mode) */
+.kw-blind-kv { flex: 1 1 100%; display: flex; gap: 8px; align-items: stretch; }
+.kw-blind-kv .kw-blind-btn { flex: 1 1 auto; min-height: 64px; }
+.kw-blind-kv .kw-ghost { flex: 0 0 auto; min-width: 76px; border-radius: 20px; background: var(--bg); box-shadow: var(--shadow); justify-content: center; }
+.kw-kv { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); }
+.kw-kv-row { display: flex; gap: 8px; }
+.kw-kv-row .kw-ghost { flex: 1; }
+.kw-kv-credit { font-size: 12px; opacity: 0.8; }
+.kw-kv-credit a { color: inherit; text-decoration: underline; }

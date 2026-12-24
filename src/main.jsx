@@ -24,7 +24,7 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, TEXT } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS, tone, watchSilence } from './blind.js';
 
@@ -57,7 +57,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '93'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '95'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 22; // v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1152,6 +1152,65 @@ function App() {
 
   const [voiceInfo, setVoiceInfo] = useState({ total: 0, ready: 0 });
   useEffect(() => { loadVoice().then(() => setVoiceInfo(voiceStats())); }, [sheet]);
+
+  // ----- v94: the Kurdish voice of the blind mode (kuvoice.js). Nothing of it is loaded outside the blind mode. -----
+  const kvMod = useRef(null);
+  const [kv, setKv] = useState(null); // its state, while the blind mode is on
+  useEffect(() => {
+    if (mode !== 'blind') { kvMod.current?.kvActive(false); setKurdishVoice(null); setKv(null); return; }
+    let unsub = null, gone = false;
+    import('./kuvoice.js').then((m) => {
+      if (gone) return;
+      kvMod.current = m;
+      m.kvActive(true);
+      unsub = m.kvSubscribe((x) => { setKv(x); setKurdishVoice(x.status === 'ready' ? m.kvSentence : null); });
+      // the fixed sentences, made once after the download: the guidance sentences with no recording first
+      loadVoice().then(() => {
+        const fixed = Object.entries(TEXT).filter(([k]) => !hasClip(k)).map(([, t]) => t);
+        const more = ['دۆخی نابینا چالاک کرا', 'ڕێگا نەدۆزرایەوە، دووبارە هەوڵ بدەرەوە', 'یەکەم', 'دووەم', 'سێیەم', 'شوێنی ئێستات', 'نزیکترین شوێن', 'ئەم شوێنە'];
+        for (let i = 1; i <= 12; i++) more.push(`لە کاتژمێر ${i}`);
+        for (let i = 1; i <= 10; i++) more.push(`${i} ئەنجام دۆزرایەوە`);
+        const dists = [];
+        for (let m2 = 10; m2 < 1000; m2 += 10) dists.push(`${m2} مەتر`);
+        for (let k = 10; k <= 50; k++) dists.push(`${(k / 10).toFixed(1)} کیلۆمەتر`);
+        m.kvBank([...fixed, ...more], dists); // the distances last
+      });
+    }).catch(() => {});
+    return () => { gone = true; unsub?.(); };
+  }, [mode]);
+  const kvArm = useRef(0);
+  const kvSaid = useRef(-1);
+  useEffect(() => { // the download is said as it goes (every quarter), and when it ends
+    if (!kv || mode !== 'blind') return;
+    if (kv.status === 'downloading') {
+      const q = Math.floor(kv.progress * 4);
+      if (q > kvSaid.current && q > 0 && q < 4) { kvSaid.current = q; say([`txt:داگرتنی دەنگی کوردی: ${q * 25} لە سەد`], { force: true }); }
+    } else if (kv.status === 'ready' && kvSaid.current >= 0) { kvSaid.current = -1; say(['txt:دەنگی کوردی ئامادەیە. ئەو ڕستانەی بە عەرەبی دەگوترا، کەم کەم بە کوردی دەگوترێن'], { force: true }); }
+    else if (kv.status === 'error' && kvSaid.current >= 0) { kvSaid.current = -1; flash('دەنگی کوردی دانەبەزی. دواتر دووبارە هەوڵ بدەرەوە، لە شوێنی خۆی بەردەوام دەبێت', 'warn'); }
+  }, [kv]); // eslint-disable-line
+  // first tap: what it is and its size; a second tap within 8 s starts it (the same as the stop button)
+  const kvStart = () => {
+    const m = kvMod.current;
+    if (!m || !kv) return;
+    if (kv.status === 'downloading' || kv.status === 'checking') { say([`txt:داگرتنی دەنگی کوردی: ${Math.round(kv.progress * 100)} لە سەد`], { interrupt: true, force: true }); return; }
+    if (Date.now() - kvArm.current > 8000) {
+      kvArm.current = Date.now();
+      const cell = navigator.connection?.type === 'cellular';
+      say([`txt:دەنگی کوردی ${m.KV_MB} مێگابایتە و تەنها جارێک دادەبەزێت، پاشان بێ ئینتەرنێتیش کار دەکات. باشترە بە Wi-Fi بێت${cell ? '، ئێستا بە داتای مۆبایلیت' : ''}. بۆ دەستپێکردن، دووبارە دەستی لێ بدە`], { interrupt: true, force: true });
+      return;
+    }
+    kvArm.current = 0; kvSaid.current = 0;
+    say(['txt:داگرتن دەستی پێکرد'], { interrupt: true, force: true });
+    m.kvDownload();
+  };
+  const kvListen = async () => {
+    const m = kvMod.current;
+    if (!m) return;
+    flash('نموونەی دەنگ دروست دەکرێت…', 'ok', { quiet: true });
+    const b = await m.kvSample('سڵاو، من دەنگی کوردیی کورد نەخشەم. شوێنی ئێستات: شەقامی سالم.');
+    if (!b) { flash('نموونەکە دروست نەکرا', 'warn'); return; }
+    const a = new Audio(URL.createObjectURL(b)); a.play().catch(() => {});
+  };
 
   useEffect(() => { M.current?.setTheme(dark ? 'dark' : 'light'); document.documentElement.dataset.theme = dark ? 'dark' : 'light'; if (!sat) M.current?.setSatellite(false); }, [dark]); // eslint-disable-line
   useEffect(() => { M.current?.setSatellite(sat); if (!sat) M.current?.setTheme(dark ? 'dark' : 'light'); }, [sat]); // eslint-disable-line
@@ -3063,6 +3122,15 @@ function App() {
           <button className="kw-blind-btn main" onClick={whereAmI}><MapPin size={30} /><span>لە کوێم؟</span></button>
           {(sttOn || SR) && <button className={`kw-blind-btn ${listening ? 'rec' : ''}`} aria-label="بە دەنگ بگەڕێ" onClick={() => { blindAnnounce.current = Date.now(); (sttOn ? voiceSearch : browserVoice)(); }}><Mic size={30} /><span aria-hidden="true">{listening ? 'گوێ دەگرم…' : 'بە دەنگ بگەڕێ'}</span></button>}
           <button className="kw-blind-btn" onClick={() => { blindAnnounce.current = Date.now(); setSheet('search'); }}><Search size={30} /><span>بۆ کوێ دەچیت؟</span></button>
+          {/* v94: until the Kurdish voice is downloaded (or put away), a big button offers it */}
+          {kv && !kv.hidden && kv.status !== 'ready' && kv.status !== 'unsupported' && (
+            <div className="kw-blind-kv">
+              <button className="kw-blind-btn" onClick={kvStart} aria-label={kv.status === 'downloading' || kv.status === 'checking' ? `دەنگی کوردی دادەبەزێت، ${Math.round(kv.progress * 100)} لە سەد` : kv.status === 'error' ? 'دەنگی کوردی، داگرتن تەواو نەبوو، دەستی لێ بدە بۆ بەردەوامبوون' : `دەنگی کوردی دابەزێنە، ${kvMod.current?.KV_MB || 73} مێگابایت`}>
+                <AudioLines size={30} /><span aria-hidden="true">{kv.status === 'downloading' ? `دادەبەزێت… ${Math.round(kv.progress * 100)}٪` : kv.status === 'checking' ? 'ئامادە دەکرێت…' : kv.status === 'error' ? 'بەردەوامبوونی داگرتن' : 'دەنگی کوردی دابەزێنە'}</span>
+              </button>
+              {kv.status !== 'downloading' && kv.status !== 'checking' && <button className="kw-ghost" onClick={() => { kvMod.current?.kvHide(true); flash('لە مێنیو، بەشی دۆخی نابینا، هەر کاتێک دەتوانیت دایبەزێنیت'); }}>دواتر</button>}
+            </div>
+          )}
           {whereText && <p className="kw-blind-said" dir="auto">{whereText}</p>}
         </div>
       )}
@@ -3549,6 +3617,26 @@ function App() {
                   </>
                 ) : <small>ئەم مۆبایلە یان وێبگەڕە لەرینەوە پشتگیری ناکات (بۆ نموونە ئایفۆن)، تەنها دەنگ هەیە.</small>}
                 {!NATIVE && canVibrate() && <small>لە Chrome: ئەگەر مۆبایلەکە لە دۆخی بێدەنگدا (Silent) بێت، لەرینەوە کار ناکات. بیخە سەر دەنگ یان لەرینەوە.</small>}
+                {/* v94: the Kurdish voice for what has no recording (instead of the Arabic voice) */}
+                {kv && kv.status !== 'unsupported' && (
+                  <div className="kw-kv">
+                    <b>دەنگی کوردی بۆ ئەوەی تۆمار نەکراوە</b>
+                    <small>{kv.status === 'ready' ? 'ئامادەیە. ڕستەیەک کە یەکەم جار دێت بە عەرەبی دەگوترێت و بۆ جاری داهاتوو بە کوردی ئامادە دەکرێت. هەر لە دۆخی نابینادا.'
+                      : kv.status === 'downloading' ? `دادەبەزێت… ${Math.round(kv.progress * 100)}٪`
+                      : kv.status === 'checking' ? 'ئامادە دەکرێت…'
+                      : kv.status === 'error' ? 'داگرتن تەواو نەبوو. لە شوێنی خۆی بەردەوام دەبێت.'
+                      : `${kvMod.current?.KV_MB || 73} مێگابایت، تەنها جارێک، پاشان بێ ئینتەرنێتیش کار دەکات. باشترە بە Wi-Fi.`}</small>
+                    {kv.status === 'ready' ? (
+                      <>
+                        <div className="kw-seg kw-seg-4">{(kvMod.current?.KV_VOICES || []).map(([n]) => <button key={n} className={kv.voice === n ? 'on' : ''} aria-pressed={kv.voice === n} onClick={() => kvMod.current?.kvSetVoice(n)}>{n}</button>)}</div>
+                        <div className="kw-kv-row"><button className="kw-ghost" onClick={kvListen}>گوێ لە دەنگەکە بگرە</button><button className="kw-ghost" onClick={() => { if (window.confirm('دەنگی کوردی لەم مۆبایلە بسڕدرێتەوە؟')) kvMod.current?.kvRemove(); }}>سڕینەوە</button></div>
+                      </>
+                    ) : kv.status !== 'downloading' && kv.status !== 'checking' && (
+                      <button className="kw-ghost" onClick={() => { kvMod.current?.kvHide(false); kvArm.current = Date.now(); kvStart(); }}>{kv.status === 'error' ? 'بەردەوامبوونی داگرتن' : 'داگرتن'}</button>
+                    )}
+                    <small className="kw-kv-credit">{kvMod.current?.KV_CREDIT} — <a href={kvMod.current?.KV_SOURCE_URL} target="_blank" rel="noreferrer">سەرچاوە</a> · <a href={kvMod.current?.KV_LICENSE_URL} target="_blank" rel="noreferrer">مۆڵەت</a></small>
+                  </div>
+                )}
               </div>
             )}
             <button className="kw-setting kw-sos-row" onClick={() => { closeMenu(); shareSos(); }}><span><Siren size={19} /> SOS — ناردنی شوێنی ئێستام</span><small>بۆ هەر کەسێک</small></button>
