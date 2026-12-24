@@ -1,7 +1,7 @@
 {
   "name": "kurd-nakhsha",
   "private": true,
-  "version": "95.0.0",
+  "version": "96.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -16,7 +16,8 @@
     "react-dom": "18.3.1",
     "firebase": "11.10.0",
     "pmtiles": "4.5.0",
-    "onnxruntime-web": "1.22.0"
+    "onnxruntime-web": "1.22.0",
+    "onnxruntime-node": "1.22.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "4.3.4",

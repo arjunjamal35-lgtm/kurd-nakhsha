@@ -208,19 +208,49 @@ function tts(text, token) {
   });
 }
 
-// v94: the Kurdish voice of the blind mode (kuvoice.js): main.jsx sets this while that mode is on and the voice is
-// downloaded. It gives a ready WAV for a sentence, or null (then the old voice says it and the Kurdish one is made for
-// next time). Recorded clips always come first and are not touched.
+// v94/v96: the Kurdish voice of the blind mode (kuvoice.js): main.jsx sets this while that mode is on. For a sentence
+// with no recording it gives { texts, pcm: [Promise<Int16Array|null>] }: its pieces, asked for at once (from the phone's
+// copy, this app's server, or the voice downloaded to the phone). Each piece is played as soon as it is there; the
+// phone's own (Arabic) voice says the rest only when a piece does not come in time. Recorded clips always come first.
+// patient: something the person asked for (search results, where am I) may wait up to 6 s for its first piece, with
+// a soft tick while waiting; guidance waits at most 1.5 s.
 let kurdish = null;
 export function setKurdishVoice(fn) { kurdish = typeof fn === 'function' ? fn : null; }
-async function sayText(text, token) {
-  if (kurdish && text) {
-    let b = null;
-    try { b = await Promise.race([kurdish(text), new Promise((r) => setTimeout(() => r(null), 400))]); } catch { b = null; }
+const within = (p, ms) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(() => r(null), ms))]);
+export function wavOf(parts, rate = 22050) {
+  const gap = Math.round(rate * 0.12);
+  const n = parts.reduce((a, v) => a + v.length, 0) + gap * Math.max(0, parts.length - 1);
+  const pcm = new Int16Array(n);
+  let o = 0;
+  parts.forEach((v) => { pcm.set(v, o); o += v.length + gap; });
+  const h = new DataView(new ArrayBuffer(44)), w = (p, t) => [...t].forEach((c, i) => h.setUint8(p + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVEfmt '); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, pcm.byteLength, true);
+  return new Blob([h, pcm], { type: 'audio/wav' });
+}
+function tick() { // a soft short tone: "wait, it is coming"
+  try { const c = audioCtx(); if (!c) return; const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 660; g.gain.setValueAtTime(0.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(0.12, c.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + 0.12); o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + 0.14); } catch { /* no web audio */ }
+}
+async function sayText(text, token, patient) {
+  const plan = kurdish && text ? await within(Promise.resolve(kurdish(text)), 300) : null;
+  if (token !== queueToken) return;
+  if (!plan) { await tts(text, token); return; }
+  let i = 0;
+  while (i < plan.pcm.length) {
+    let first = within(plan.pcm[i], i === 0 ? (patient ? 6000 : 1500) : 6000);
+    if (i === 0 && patient) { const quick = await within(plan.pcm[0], 700); if (!quick) tick(); }
+    const v = await first;
     if (token !== queueToken) return;
-    if (b) { const u = URL.createObjectURL(b); try { const ok = await playUrl(u, token); if (ok) return; } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); } }
+    if (!v) break;
+    const parts = [v];
+    // the pieces after it that are already there go in the same sound (no gap of waiting between them)
+    while (i + parts.length < plan.pcm.length) { const nx = await within(plan.pcm[i + parts.length], 0); if (!nx) break; parts.push(nx); }
+    const u = URL.createObjectURL(wavOf(parts, plan.rate));
+    try { await playUrl(u, token); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
+    if (token !== queueToken) return;
+    i += parts.length;
   }
-  await tts(text, token);
+  if (i < plan.texts.length) await tts(plan.texts.slice(i).join('، '), token); // last resort: the phone's own voice
 }
 
 let chain = Promise.resolve();
@@ -234,18 +264,18 @@ export function stopVoice() {
   try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
 }
 
-async function playKeys(keys, useTts) {
+async function playKeys(keys, useTts, patient = false) {
   await loadVoice();
   const token = queueToken;
   // never mix languages: if any part of the sentence is recorded in Kurdish, play only the recorded parts
   const DIST = /^(in_|then$)/;
   const action = keys.find((k) => !DIST.test(k));
   const actionMissing = action && !hasClip(action);
-  if (actionMissing && useTts) { await sayText(keys.map(phrase).filter(Boolean).join('، '), token); return; }
+  if (actionMissing && useTts) { await sayText(keys.map(phrase).filter(Boolean).join('، '), token, patient); return; }
   if (keys.some((k) => hasClip(k))) {
     for (const k of keys) {
       const url = local.get(k) || shipped.get(k);
-      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && phrase(k)) await sayText(phrase(k), token); }
+      if (url) { const ok = await playUrl(url, token); if (!ok && useTts && phrase(k)) await sayText(phrase(k), token, patient); }
       if (token !== queueToken) return;
     }
     return;
@@ -254,12 +284,12 @@ async function playKeys(keys, useTts) {
   for (const k of keys) {
     const url = local.get(k) || shipped.get(k);
     if (url) {
-      if (missing.length && useTts) await sayText(missing.splice(0).join('، '), token);
+      if (missing.length && useTts) await sayText(missing.splice(0).join('، '), token, patient);
       await playUrl(url, token);
     } else if (phrase(k)) missing.push(phrase(k));
     if (token !== queueToken) return;
   }
-  if (missing.length && useTts) await sayText(missing.join('، '), token);
+  if (missing.length && useTts) await sayText(missing.join('، '), token, patient);
 }
 
 // say(['in_300','right']) — plays clips one after another.
@@ -357,7 +387,7 @@ async function fileItem(u) {
   } catch { /* use the address */ }
   return { url: new URL(u, location.origin).href };
 }
-async function nativeItems(keys, bell, useTts, ttsOk) {
+async function nativeItems(keys, bell, useTts, ttsOk, patient = false) {
   await loadVoice();
   const items = [];
   if (bell) items.push(await fileItem(CHIME_FILE[bell] || CHIME_FILE.default));
@@ -367,8 +397,14 @@ async function nativeItems(keys, bell, useTts, ttsOk) {
   if (action && !hasClip(action)) {
     const text = keys.map(phrase).filter(Boolean).join('، ');
     // v94: the blind mode's Kurdish voice, when this sentence is ready, goes the same way (car / Bluetooth / loudspeaker)
-    const k = kurdish && useTts ? await Promise.race([kurdish(text).catch(() => null), new Promise((r) => setTimeout(() => r(null), 400))]) : null;
-    if (k) { const b64 = await blobB64(k); if (b64) { items.push({ b64, ext: 'wav' }); return items; } }
+    // (the Android player takes the whole sentence at once: all its pieces are waited for, then sent as one sound)
+    const plan = kurdish && useTts ? await within(Promise.resolve(kurdish(text)), 300) : null;
+    if (plan) {
+      const until = Date.now() + (patient ? 6000 : 1500);
+      const parts = [];
+      for (const p of plan.pcm) { const v = await within(p, Math.max(0, until - Date.now())); if (!v) break; parts.push(v); }
+      if (parts.length === plan.pcm.length) { const b64 = await blobB64(wavOf(parts, plan.rate)); if (b64) { items.push({ b64, ext: 'wav' }); return items; } }
+    }
     if (!useTts || !ttsOk) return items.length ? items : null;
     items.push({ text });
     return items;
@@ -417,22 +453,39 @@ export const voiceRouteNow = () => route;
 // the app already said something about it)
 let spokeAt = 0;
 export const lastSpokeAt = () => spokeAt;
-export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null, force = false } = {}) {
+// v96: a tag (e.g. 'search') lets cancelSpeech(tag) stop that speech, playing or waiting, without touching the rest
+const tagTok = {};
+let curTag = null, curNative = false;
+export function cancelSpeech(tag) {
+  tagTok[tag] = (tagTok[tag] || 0) + 1;
+  if (curTag !== tag) return;
+  queueToken++;
+  try { audio?.pause(); } catch { /* ignore */ }
+  if (curFin) { const f = curFin; curFin = null; f(true); }
+  try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+  // the Android player ends what it plays when it is given something new: a moment of silence
+  if (curNative && knAudio) { try { knAudio.play({ items: [{ b64: SILENT_WAV, ext: 'wav' }], route: 'phone' }); } catch { /* ignore */ } }
+}
+const SILENT_WAV = 'UklGRiwAAABXQVZFZm10IBAAAAABAAEAIlYAAESsAAACABAAZGF0YQgAAAAAAAAAAAAAAA==';
+export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null, force = false, patient = false, tag = null } = {}) {
   spokeAt = Date.now();
+  const myTok = tag ? (tagTok[tag] || 0) : 0;
+  const live = () => !tag || (tagTok[tag] || 0) === myTok;
   if (interrupt) stopVoice();
   const gen = generation;
   if (chimeOnly && !force) { keys = []; bell = bell || 'default'; useTts = false; }
   else if (chimeAlways && !force && keys && keys.length) bell = bell || 'default';
   const work = async () => {
-    if (gen !== generation) return;
+    if (gen !== generation || !live()) return;
     if (valid && !valid()) return;
+    curTag = tag; curNative = false;
     if (route !== 'media' && knAudio) {
       const info = await knInfo();
       if (info.items) {
         const r = toNative(route, info);
-        const items = await nativeItems(keys, bell, useTts, !!info.tts);
-        if (gen !== generation || (valid && !valid())) return;
-        if (items) { try { const res = await Promise.resolve(knAudio.play({ items, route: r })); return { route: r, ...(res || {}) }; } catch { /* fall back to the web player */ } }
+        const items = await nativeItems(keys, bell, useTts, !!info.tts, patient);
+        if (gen !== generation || !live() || (valid && !valid())) return;
+        if (items) { curNative = true; try { const res = await Promise.resolve(knAudio.play({ items, route: r })); return { route: r, ...(res || {}) }; } catch { /* fall back to the web player */ } finally { curNative = false; } }
       }
     }
     if (route !== 'media' && knAudio && !(nativeInfo && nativeInfo.items)) {
@@ -443,12 +496,12 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
       if (urls) { try { await Promise.resolve(knAudio.play({ urls, route: r })); return { route: r }; } catch { /* fall back to the normal player */ } }
     }
     if (bell) await chime(bell);
-    if (gen !== generation) return;
-    await playKeys(keys, useTts);
+    if (gen !== generation || !live()) return;
+    await playKeys(keys, useTts, patient);
     return { route: 'web' };
   };
   // whatever happens inside, the queue moves on after 20 s, so one stuck prompt can't silence the rest of the trip
-  const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, 20000))]);
+  const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, 20000))]).finally(() => { curTag = null; curNative = false; });
   chain = chain.then(job, job);
   return chain;
 }

@@ -5,6 +5,11 @@
     },
     "api/overpass.js": {
       "maxDuration": 30
+    },
+    "api/kv.js": {
+      "maxDuration": 30,
+      "includeFiles": "{public/kv/1/norm.js,node_modules/onnxruntime-node/bin/napi-v6/linux/x64/**}",
+      "excludeFiles": "node_modules/onnxruntime-node/bin/napi-v6/{win32,darwin,linux/arm64}/**"
     }
   },
   "headers": [

@@ -2,10 +2,10 @@
 // Voice model: "Homam Kurdish Voice" by Ayoob Nazi, CC BY-SA 4.0 — https://github.com/homam931/kurdish-asr-models
 // Speaking code from the dengi-kurdi app.
 //
-// How it is used: making a sentence takes 2–3 times longer than saying it, so nothing ever waits for it. A sentence is
-// said in Kurdish only when all its pieces were made before (kept on the phone); otherwise the Arabic voice says it as
-// before, and its pieces are made in the background for next time. The fixed sentences of the blind mode are made
-// once, right after the download. Only loaded in the blind mode, only after the person agreed to the download.
+// v96: each piece of a sentence (cut at . ، :) comes from, in this order: the phone's own copy of it, this app's own
+// server (/api/kv, the same open model, about 1 s a piece, kept by Vercel's CDN; needs internet), or the voice
+// downloaded to the phone (no internet; 2–4 times slower than speaking). Arabic is only the last resort (voice.js).
+// Only loaded in the blind mode. The 73 MB download is optional, for use without internet.
 
 const BASE = '/kv/1/';
 const MODEL = `${BASE}voice.onnx`;
@@ -39,6 +39,7 @@ export const kvSupported = () => typeof WebAssembly === 'object' && typeof cache
 if (!kvSupported()) st.status = 'unsupported';
 
 let active = false; // the blind mode is on
+let serverDown = 0; // when the server last failed (it is not asked again for 60 s)
 let worker = null, wready = null, nextId = 1;
 const waits = new Map();
 const mem = new Map(); // key -> Int16Array, the newest last (at most 300)
@@ -84,6 +85,69 @@ async function getPiece(key) {
   } catch { return null; }
 }
 function remember(key, v) { mem.set(key, v); if (mem.size > 300) mem.delete(mem.keys().next().value); }
+
+// ---------- this app's own server ----------
+const pcmOfWav = (buf) => {
+  const v = new DataView(buf);
+  let o = 12;
+  while (o + 8 <= buf.byteLength) { const id = String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)); const n = v.getUint32(o + 4, true); if (id === 'data') return new Int16Array(buf.slice(o + 8, o + 8 + (n & ~1))); o += 8 + n + (n & 1); }
+  return null;
+};
+// at most 2 questions to the server at a time, the nearest piece first (a sentence's pieces in order)
+const asks = [];
+let inFlight = 0;
+function fromServer(piece) {
+  if (navigator.onLine === false || Date.now() - serverDown < 60000) return Promise.resolve(null);
+  return new Promise((res) => { asks.push({ piece, res }); nextAsk(); });
+}
+function nextAsk() {
+  while (inFlight < 2 && asks.length) {
+    const { piece, res } = asks.shift();
+    inFlight++;
+    askNow(piece).then(res, () => res(null)).finally(() => { inFlight--; nextAsk(); });
+  }
+}
+async function askNow(piece) {
+  if (Date.now() - serverDown < 60000) return null;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(`/api/kv?v=${voiceOf(st.voice)[1]}&t=${encodeURIComponent(piece)}`, { signal: ctl.signal });
+    if (!r.ok) { if (r.status >= 500 || r.status === 429) serverDown = Date.now(); return null; }
+    const v = pcmOfWav(await r.arrayBuffer());
+    return v && v.length ? v : null;
+  } catch (e) {
+    if (e?.name !== 'AbortError') serverDown = Date.now(); // no internet / server gone: not asked again for 60 s
+    return null;
+  } finally { clearTimeout(t); }
+}
+/** Drop the questions not sent yet (the search they were for was cleared or left). */
+export function kvDrop() { const a = asks.splice(0); a.forEach((x) => x.res(null)); }
+const making = new Map(); // key -> Promise<Int16Array|null> (pieces being fetched or made now)
+function ensure(piece) {
+  const key = keyOf(piece);
+  if (making.has(key)) return making.get(key);
+  const p = (async () => {
+    const hit = await getPiece(key);
+    if (hit) return hit;
+    let v = await fromServer(piece);
+    if (!v && st.status === 'ready') { kvWant(piece, -1); for (let i = 0; i < 60 && !v; i++) { await new Promise((r) => setTimeout(r, 250)); v = mem.get(key) || null; } }
+    if (v) { remember(key, v); try { const c = await caches.open(AUDIO_CACHE); await c.put(key, new Response(v.buffer.slice(0), { headers: { 'Content-Type': 'application/octet-stream' } })); } catch { /* full */ } }
+    return v || null;
+  })().finally(() => setTimeout(() => making.delete(key), 1000));
+  making.set(key, p);
+  return p;
+}
+/** v96: a sentence's pieces, asked for now (the nearest first): { texts, pcm: [Promise<Int16Array|null>] }, or null. */
+export async function kvPlan(text) {
+  if (!active) return null;
+  try { await norm(); } catch { return null; }
+  const texts = piecesOf(text);
+  if (!texts.length) return null;
+  return { texts, pcm: texts.map(ensure), rate: RATE };
+}
+/** Start making a sentence before it is said (search results while the reader waits for typing to stop). */
+export function kvWarm(text) { kvPlan(text).catch(() => {}); }
 
 // ---------- the worker that makes the sound ----------
 function startWorker() {
@@ -249,15 +313,23 @@ export function kvBank(texts, last = []) { bankTexts = texts; bankLast = last; i
 function bank() { if (st.status === 'ready' && bankTexts.length) { kvWant(bankTexts, 2); kvWant(bankLast, 3); } }
 
 /** The blind mode turned on or off: the worker (and its memory) only lives while it is on. */
+let warmedAt = 0;
 export function kvActive(on) {
   active = !!on;
-  if (!active) { stopWorker(); queue.length = 0; mem.clear(); return; }
+  if (!active) { stopWorker(); queue.length = 0; mem.clear(); making.clear(); return; }
+  // wake one server instance (its first answer after a quiet time takes a few seconds), at most every 10 minutes
+  if (navigator.onLine !== false && Date.now() - warmedAt > 600000) { warmedAt = Date.now(); fetch(`/api/kv?v=${voiceOf(st.voice)[1]}&t=${encodeURIComponent('ئامادەیە')}&w=${Date.now() % 100000}`).catch(() => {}); }
   if (st.status === 'ready') bank();
 }
-/** A sample of the chosen voice (for the settings): made now, so it may take some seconds. */
+/** A sample of the chosen voice (for the settings): from the server, or made on the phone. */
 export async function kvSample(text) {
-  if (st.status !== 'ready') return null;
   const was = active; active = true;
-  try { await kvWant(text, -1); for (let i = 0; i < 80; i++) { const b = await kvSentence(text); if (b) return b; await new Promise((r) => setTimeout(r, 500)); } return null; }
-  finally { if (!was) kvActive(false); }
+  try {
+    const plan = await kvPlan(text);
+    if (!plan) return null;
+    const parts = await Promise.all(plan.pcm);
+    if (parts.some((v) => !v)) return null;
+    const { wavOf } = await import('./voice.js');
+    return wavOf(parts, RATE);
+  } finally { if (!was) kvActive(false); }
 }

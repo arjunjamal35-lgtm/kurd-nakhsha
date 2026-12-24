@@ -24,7 +24,7 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, TEXT } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, cancelSpeech, TEXT } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS, tone, watchSilence } from './blind.js';
 
@@ -57,7 +57,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '95'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '96'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 22; // v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -914,7 +914,7 @@ function App() {
     // the same message again within 30 s (e.g. "GPS is not answering", which the phone can report every few seconds) is not said again
     const F = flashSaid.current;
     if (F.text === text && at - F.at < 30000) return;
-    setTimeout(() => { if (lastSpokeAt() < at - 1200) { flashSaid.current = { text, at }; say([`txt:${text}`], { force: true }); } }, 450);
+    setTimeout(() => { if (lastSpokeAt() < at - 1200) { flashSaid.current = { text, at }; say([`txt:${text}`], { force: true, patient: true }); } }, 450);
   }, []);
   // v91: a window over the page (menu, news): a screen reader goes into it when it opens, and back to where it was after
   const dialogPrev = useRef(null);
@@ -1163,7 +1163,9 @@ function App() {
       if (gone) return;
       kvMod.current = m;
       m.kvActive(true);
-      unsub = m.kvSubscribe((x) => { setKv(x); setKurdishVoice(x.status === 'ready' ? m.kvSentence : null); });
+      // v96: on at once (the app's own server makes each new piece; the download is only for use without internet)
+      setKurdishVoice(m.kvPlan);
+      unsub = m.kvSubscribe(setKv);
       // the fixed sentences, made once after the download: the guidance sentences with no recording first
       loadVoice().then(() => {
         const fixed = Object.entries(TEXT).filter(([k]) => !hasClip(k)).map(([, t]) => t);
@@ -1846,7 +1848,7 @@ function App() {
     if (mode === 'blind') { // v82: the place, how far, and (with the compass) where it is on the clock face
       const face = facingNow();
       const clock = pos && face ? `، لە ${clockWord(clockOf(bearing(pos, p.pos), face.deg))}` : '';
-      say([`txt:${p.name && p.name !== '…' ? p.name : 'ئەم شوێنە'}${pos ? `، ${spokenDist(haversine(pos, p.pos))}` : ''}${clock}`], { interrupt: true, force: true });
+      say([`txt:${p.name && p.name !== '…' ? p.name : 'ئەم شوێنە'}${pos ? `، ${spokenDist(haversine(pos, p.pos))}` : ''}${clock}`], { interrupt: true, force: true, patient: true });
     }
   };
 
@@ -2016,7 +2018,7 @@ function App() {
       }
       const text = parts.join('. ');
       setWhereText(text);
-      say([`txt:${text}`], { force: true });
+      say([`txt:${text}`], { force: true, patient: true });
     } finally { whereBusy.current = false; }
   };
   const [whereText, setWhereText] = useState('');
@@ -2100,17 +2102,29 @@ function App() {
     const key = `${query.trim()}|${results.slice(0, 3).map((x) => x.id).join(',')}|${results.length}`;
     if (key === readKey.current) return;
     const typing = Date.now() - typedAt.current < 4000;
+    // v96: the Kurdish voice starts making the sentence now, while the reader waits for the typing to stop
+    if (results.length) kvMod.current?.kvWarm(`بۆ ${query.trim()}، ${results.length} ئەنجام دۆزرایەوە. ${results.slice(0, 3).map((x, i) => `${PICK_WORDS[i]}: ${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ')}`);
     const t = setTimeout(() => {
       readKey.current = key;
       blindAnnounce.current = 0;
-      if (!results.length) { say([`txt:بۆ ${query.trim()} هیچ شوێنێک نەدۆزرایەوە`], { interrupt: true, force: true }); return; } // v88: says what was searched (a voice search may have heard it wrong)
+      if (!results.length) { say([`txt:بۆ ${query.trim()} هیچ شوێنێک نەدۆزرایەوە`], { interrupt: true, force: true, patient: true, tag: 'search' }); return; } // v88: says what was searched (a voice search may have heard it wrong)
       const list = results.slice(0, 3);
       const top = list.map((x, i) => `${PICK_WORDS[i]}: ${x.name}${pos ? `، ${spokenDist(haversine(pos, x.pos))}` : ''}`).join('. ');
       lastRead.current = { at: Date.now(), list };
-      say([`txt:بۆ ${query.trim()}، ${results.length} ئەنجام دۆزرایەوە. ${top}`, ...(sttOn || SR ? ['pick_hint'] : [])], { interrupt: true, force: true });
+      say([`txt:بۆ ${query.trim()}، ${results.length} ئەنجام دۆزرایەوە. ${top}`, ...(sttOn || SR ? ['pick_hint'] : [])], { interrupt: true, force: true, patient: true, tag: 'search' });
     }, typing ? 1800 : 700);
     return () => clearTimeout(t);
   }, [results, searching, query, listening, sheet]); // eslint-disable-line
+
+  // v96: what the reader says about a search stops at once when its words change or are cleared, the search page is
+  // left, a place is picked or a new search starts (guidance is not touched: only speech tagged 'search')
+  const searchSaid = useRef('');
+  useEffect(() => {
+    if (mode !== 'blind') return;
+    const now = sheet === 'search' ? query.trim() : '';
+    if (now !== searchSaid.current) { cancelSpeech('search'); kvMod.current?.kvDrop(); searchSaid.current = now; }
+  }, [query, sheet, mode]);
+  useEffect(() => { if (listening) cancelSpeech('search'); }, [listening]);
 
   // a location someone sent: open it on the map (asks first if a trip is running)
   const lastIncoming = useRef({ url: '', t: 0 });
@@ -3122,15 +3136,6 @@ function App() {
           <button className="kw-blind-btn main" onClick={whereAmI}><MapPin size={30} /><span>لە کوێم؟</span></button>
           {(sttOn || SR) && <button className={`kw-blind-btn ${listening ? 'rec' : ''}`} aria-label="بە دەنگ بگەڕێ" onClick={() => { blindAnnounce.current = Date.now(); (sttOn ? voiceSearch : browserVoice)(); }}><Mic size={30} /><span aria-hidden="true">{listening ? 'گوێ دەگرم…' : 'بە دەنگ بگەڕێ'}</span></button>}
           <button className="kw-blind-btn" onClick={() => { blindAnnounce.current = Date.now(); setSheet('search'); }}><Search size={30} /><span>بۆ کوێ دەچیت؟</span></button>
-          {/* v94: until the Kurdish voice is downloaded (or put away), a big button offers it */}
-          {kv && !kv.hidden && kv.status !== 'ready' && kv.status !== 'unsupported' && (
-            <div className="kw-blind-kv">
-              <button className="kw-blind-btn" onClick={kvStart} aria-label={kv.status === 'downloading' || kv.status === 'checking' ? `دەنگی کوردی دادەبەزێت، ${Math.round(kv.progress * 100)} لە سەد` : kv.status === 'error' ? 'دەنگی کوردی، داگرتن تەواو نەبوو، دەستی لێ بدە بۆ بەردەوامبوون' : `دەنگی کوردی دابەزێنە، ${kvMod.current?.KV_MB || 73} مێگابایت`}>
-                <AudioLines size={30} /><span aria-hidden="true">{kv.status === 'downloading' ? `دادەبەزێت… ${Math.round(kv.progress * 100)}٪` : kv.status === 'checking' ? 'ئامادە دەکرێت…' : kv.status === 'error' ? 'بەردەوامبوونی داگرتن' : 'دەنگی کوردی دابەزێنە'}</span>
-              </button>
-              {kv.status !== 'downloading' && kv.status !== 'checking' && <button className="kw-ghost" onClick={() => { kvMod.current?.kvHide(true); flash('لە مێنیو، بەشی دۆخی نابینا، هەر کاتێک دەتوانیت دایبەزێنیت'); }}>دواتر</button>}
-            </div>
-          )}
           {whereText && <p className="kw-blind-said" dir="auto">{whereText}</p>}
         </div>
       )}
@@ -3621,18 +3626,19 @@ function App() {
                 {kv && kv.status !== 'unsupported' && (
                   <div className="kw-kv">
                     <b>دەنگی کوردی بۆ ئەوەی تۆمار نەکراوە</b>
-                    <small>{kv.status === 'ready' ? 'ئامادەیە. ڕستەیەک کە یەکەم جار دێت بە عەرەبی دەگوترێت و بۆ جاری داهاتوو بە کوردی ئامادە دەکرێت. هەر لە دۆخی نابینادا.'
+                    <small>ناوی شوێن و شەقام بە دەنگی کوردی دەگوترێن، لە ڕێگەی سێرڤەری کورد نەخشەوە (ئینتەرنێتی دەوێت). ئەگەر ئینتەرنێت نەبوو، دەنگی مۆبایلەکە دەیڵێت.</small>
+                    <small>{kv.status === 'ready' ? 'بێ ئینتەرنێتیش: دابەزیوە و ئامادەیە.'
                       : kv.status === 'downloading' ? `دادەبەزێت… ${Math.round(kv.progress * 100)}٪`
                       : kv.status === 'checking' ? 'ئامادە دەکرێت…'
                       : kv.status === 'error' ? 'داگرتن تەواو نەبوو. لە شوێنی خۆی بەردەوام دەبێت.'
-                      : `${kvMod.current?.KV_MB || 73} مێگابایت، تەنها جارێک، پاشان بێ ئینتەرنێتیش کار دەکات. باشترە بە Wi-Fi.`}</small>
+                      : `بۆ بێ ئینتەرنێت: ${kvMod.current?.KV_MB || 73} مێگابایت، تەنها جارێک. باشترە بە Wi-Fi.`}</small>
+                    <div className="kw-seg kw-seg-4">{(kvMod.current?.KV_VOICES || []).map(([n]) => <button key={n} className={kv.voice === n ? 'on' : ''} aria-pressed={kv.voice === n} onClick={() => kvMod.current?.kvSetVoice(n)}>{n}</button>)}</div>
                     {kv.status === 'ready' ? (
                       <>
-                        <div className="kw-seg kw-seg-4">{(kvMod.current?.KV_VOICES || []).map(([n]) => <button key={n} className={kv.voice === n ? 'on' : ''} aria-pressed={kv.voice === n} onClick={() => kvMod.current?.kvSetVoice(n)}>{n}</button>)}</div>
-                        <div className="kw-kv-row"><button className="kw-ghost" onClick={kvListen}>گوێ لە دەنگەکە بگرە</button><button className="kw-ghost" onClick={() => { if (window.confirm('دەنگی کوردی لەم مۆبایلە بسڕدرێتەوە؟')) kvMod.current?.kvRemove(); }}>سڕینەوە</button></div>
+                        <div className="kw-kv-row"><button className="kw-ghost" onClick={kvListen}>گوێ لە دەنگەکە بگرە</button><button className="kw-ghost" onClick={() => { if (window.confirm('دەنگی کوردی لەم مۆبایلە بسڕدرێتەوە؟')) kvMod.current?.kvRemove(); }}>سڕینەوەی داگیراو</button></div>
                       </>
-                    ) : kv.status !== 'downloading' && kv.status !== 'checking' && (
-                      <button className="kw-ghost" onClick={() => { kvMod.current?.kvHide(false); kvArm.current = Date.now(); kvStart(); }}>{kv.status === 'error' ? 'بەردەوامبوونی داگرتن' : 'داگرتن'}</button>
+                    ) : (
+                      <div className="kw-kv-row"><button className="kw-ghost" onClick={kvListen}>گوێ لە دەنگەکە بگرە</button>{kv.status !== 'downloading' && kv.status !== 'checking' && <button className="kw-ghost" onClick={() => { kvArm.current = Date.now(); kvStart(); }}>{kv.status === 'error' ? 'بەردەوامبوونی داگرتن' : 'داگرتن بۆ بێ ئینتەرنێت'}</button>}</div>
                     )}
                     <small className="kw-kv-credit">{kvMod.current?.KV_CREDIT} — <a href={kvMod.current?.KV_SOURCE_URL} target="_blank" rel="noreferrer">سەرچاوە</a> · <a href={kvMod.current?.KV_LICENSE_URL} target="_blank" rel="noreferrer">مۆڵەت</a></small>
                   </div>
