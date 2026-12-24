@@ -9,7 +9,7 @@ import {
   Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon, ChevronDown, ChevronUp,
   Accessibility, Compass, Repeat,
 } from 'lucide-react';
-import { haversine, bearing, cumulative, snapToLine, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
+import { haversine, bearing, cumulative, snapToLine, snapOnTrip, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
 import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist } from './alertgeo.js';
@@ -24,7 +24,7 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, cancelSpeech, TEXT } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, hushVoice, cancelSpeech, TEXT } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS, tone, watchSilence } from './blind.js';
 
@@ -32,7 +32,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.20'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.21'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -57,10 +57,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '96'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '97'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 22; // v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 23; // v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -631,10 +631,25 @@ function buildRoutes(list, mode, truck, via = []) {
     let hint = 0;
     // all legs one after another; the "arrive"/"depart" between two legs (at a stop) are dropped
     const legs = rt.legs || [];
-    const allSteps = legs.flatMap((l, li) => (l.steps || []).filter((st) => !((st.maneuver?.type === 'arrive' && li < legs.length - 1) || (st.maneuver?.type === 'depart' && li > 0))));
+    let since = 0; // metres from the step kept before to this one
+    const allSteps = [];
+    legs.forEach((l, li) => (l.steps || []).forEach((st) => {
+      const drop = (st.maneuver?.type === 'arrive' && li < legs.length - 1) || (st.maneuver?.type === 'depart' && li > 0);
+      if (!drop) { allSteps.push({ ...st, leg: li, since }); since = 0; }
+      since += st.distance || 0;
+    }));
+    let before = 0;
     const steps = allSteps.map((s) => {
-      const snap = snapToLine([s.maneuver.location[1], s.maneuver.location[0]], coords, cum, hint);
-      hint = snap.index;
+      const at = [s.maneuver.location[1], s.maneuver.location[0]];
+      let snap = snapToLine(at, coords, cum, hint);
+      // v97: a road driven there and back (a stop in a dead-end road) passes the same junction twice, and the second turn
+      // was put at the first pass: where the step really is, by the distance from the step before
+      const should = before + s.since;
+      if (Math.abs(snap.along - should) > 30 && haversine(pointAlong(coords, cum, should).p, at) < 25) {
+        const p = pointAlong(coords, cum, should);
+        snap = { along: Math.min(should, cum[cum.length - 1]), index: Math.max(0, p.i) };
+      }
+      hint = snap.index; before = snap.along;
       return { ...s, along: snap.along, text: instruction(s), icon: iconKey(s) };
     });
     const clean = cleanSteps(steps, coords, cum, mode);
@@ -759,8 +774,9 @@ function cleanSteps(steps, coords, cum, mode) {
       }
       // two turns very close together (often a roundabout that isn't mapped as one): say the overall direction once
       const ring = (x) => x && ['roundabout', 'rotary', 'arrive'].includes(x.maneuver?.type);
+      const uturn = (x) => x.maneuver?.modifier === 'uturn';
       let j = i;
-      while (!ring(s) && steps[j + 1] && !ring(steps[j + 1]) && steps[j + 1].along - steps[j].along < minGap) j++;
+      while (!ring(s) && steps[j + 1] && !ring(steps[j + 1]) && steps[j + 1].leg === s.leg && !uturn(s) && !uturn(steps[j + 1]) && steps[j + 1].along - steps[j].along < minGap) j++; // v97: never over a stop or a U-turn
       if (j > i) {
         const last = steps[j];
         const net = angleDiff(headingAt(coords, cum, s.along - 40, 30), headingAt(coords, cum, last.along + 40, 30));
@@ -1703,10 +1719,11 @@ function App() {
   }, [!!nav]); // eslint-disable-line
 
   /* ----- search ----- */
+  const resultsFor = useRef(''); // v97: the words the results on the page belong to
   useEffect(() => {
     if (sheet !== 'search') return;
     const q = query.trim();
-    if (q.length < 2) { setResults([]); return; }
+    if (q.length < 2) { resultsFor.current = ''; setResults([]); return; }
     const ctrl = new AbortController();
     const t = setTimeout(async () => {
       setSearching(true);
@@ -1717,9 +1734,11 @@ function App() {
           .filter((x) => x && qs && [x.name, x.address].some((t) => skel(t).includes(qs)))
           .map((x, i) => ({ ...x, id: `mine${i}`, mine: true }));
         if (ctrl.signal.aborted) return; // v77: a newer search has started
+        resultsFor.current = q;
         setResults([...mine, ...found.filter((f) => !mine.some((m) => haversine(m.pos, f.pos) < 60))]);
       }
-      catch (e) { if (e.name !== 'AbortError') flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری گەڕان سەرقاڵە، چەند چرکەیەکی تر دووبارە هەوڵ بدەرەوە', 'err'); }
+      // v97: a search that failed shows no results (the last search's places stayed, and the blind mode read them as the new ones)
+      catch (e) { if (e.name !== 'AbortError' && !ctrl.signal.aborted) { resultsFor.current = ''; setResults([]); } if (e.name !== 'AbortError') flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری گەڕان سەرقاڵە، چەند چرکەیەکی تر دووبارە هەوڵ بدەرەوە', 'err'); }
       finally { if (!ctrl.signal.aborted) setSearching(false); }
     }, 450);
     return () => { clearTimeout(t); ctrl.abort(); setSearching(false); }; // v79: the spinner never stays after a cancelled search
@@ -1731,23 +1750,30 @@ function App() {
   const [sttOn, setSttOn] = useState(false);
   useEffect(() => { fetch('/api/stt').then((r) => (r.ok ? r.json() : {})).then((d) => setSttOn(!!d.on)).catch(() => {}); }, []);
   const recRef = useRef(null);
+  const recJob = useRef(null); // v97: the voice search now going on: { stop(), dropped }
+  const micOpening = useRef(false);
   const [voiceHeard, setVoiceHeard] = useState(null); // v87: { heard, q, sug: [{ name }] } after a voice search
   const browserVoice = () => {
     if (!SR) { flash('ئەم مۆبایلە گەڕانی دەنگی پشتگیری ناکات', 'err'); return; }
     const rec = new SR();
     rec.lang = 'ckb-IQ'; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e) => { const t = e.results[0][0].transcript; if (voicePick(t)) return; readKey.current = ''; setQuery(t); setSheet('search'); }; // v89: «یەکەم»…
+    rec.onresult = (e) => { if (recJob.current?.dropped) return; const t = e.results[0][0].transcript; if (voicePick(t)) return; readKey.current = ''; setQuery(t); setSheet('search'); }; // v89: «یەکەم»…
     rec.onerror = () => setListening(false);
     rec.onend = () => setListening(false);
     setListening(true); setSheet('search');
+    const job = { dropped: false, stop: () => { try { rec.abort(); } catch { /* ignore */ } } };
+    recJob.current = job;
     try { rec.start(); } catch { setListening(false); }
   };
   const voiceSearch = async () => {
     if (recRef.current) { recRef.current.stop(); return; } // second tap = done talking
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return browserVoice();
+    if (micOpening.current) return; // v97: two quick taps opened the microphone twice, and one of them stayed open
     let stream;
+    micOpening.current = true;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch { flash('مۆڵەتی مایکرۆفۆن بدە', 'err'); return; }
+    finally { micOpening.current = false; }
     const mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks = [];
@@ -1757,6 +1783,7 @@ function App() {
       stopWatch();
       stream.getTracks().forEach((t) => t.stop());
       recRef.current = null;
+      if (job.dropped) { setListening(false); return; } // v97: the search page was left while listening: nothing is sent
       if (mode === 'blind') tone(440, 120); // v91: "I stopped listening"
       if (chunks.reduce((n, c) => n + c.size, 0) < 1000) { setListening(false); flash('هیچ دەنگێک نەبیسترا، دووبارە هەوڵ بدەرەوە', 'warn'); return; }
       const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
@@ -1767,6 +1794,7 @@ function App() {
         const r = await fetch(`/api/stt?t=${encodeURIComponent(JSON.stringify(mineNames))}`, { method: 'POST', headers: { 'Content-Type': blob.type || 'audio/webm' }, body: blob });
         if (r.status === 501 || r.status === 404) { setListening(false); setSearching(false); return browserVoice(); } // not set up yet
         const d = await r.json();
+        if (job.dropped) { setListening(false); setSearching(false); return; }
         if (d.text && voicePick(d.text)) { setListening(false); setSearching(false); return; } // v89: «یەکەم»…
         if (d.text) {
           // v87: Latin letters ("Ber derdki sere") become Sorani ones, "take me to …" words go, and a name that sounds
@@ -1788,11 +1816,17 @@ function App() {
       setListening(false); setSearching(false);
     };
     recRef.current = rec;
+    const job = { dropped: false, stop: () => {
+      if (recRef.current !== rec) return;
+      if (rec.state === 'recording') { try { rec.stop(); return; } catch { /* below */ } }
+      recRef.current = null; setListening(false); stream.getTracks().forEach((t) => t.stop()); // not started yet
+    } };
+    recJob.current = job;
     setListening(true); setSheet('search'); setQuery('');
     // v91: the blind mode: the app and a screen reader are quiet first, a short tone says "speak now", and the recording
     // stops by itself once the person has spoken and paused (or after 8 s); a second tap still stops it at once
     const blindRec = mode === 'blind';
-    if (blindRec) { stopVoice(); tone(880, 140); }
+    if (blindRec) { hushVoice(); tone(880, 140); }
     const begin = () => {
       if (recRef.current !== rec) return;
       try { rec.start(); } catch { recRef.current = null; setListening(false); stream.getTracks().forEach((t) => t.stop()); return; }
@@ -1801,6 +1835,9 @@ function App() {
     };
     if (blindRec) setTimeout(begin, 250); else begin();
   };
+
+  // v97: the search page was left while it was listening: the microphone closes and what was heard is thrown away
+  useEffect(() => { if (sheet !== 'search' && recJob.current && !recJob.current.dropped) { const j = recJob.current; j.dropped = true; j.stop(); } }, [sheet]);
 
   // places saved earlier with no name ("…"): look the name up once
   useEffect(() => {
@@ -1958,7 +1995,7 @@ function App() {
   // the clock-face direction from here to the route (to the path itself when off it, else 15 m along it)
   const pathClock = (r, at, face) => {
     if (!r || !at || !face) return null;
-    const sn = snapToLine(at, r.coords, r.cum, navNow.current?.hint || 0);
+    const sn = navNow.current?.route === r ? snapOnTrip(at, r.coords, r.cum, navNow.current.hint, navNow.current.along) : snapToLine(at, r.coords, r.cum);
     const target = sn.dist > 12 ? pointAlong(r.coords, r.cum, sn.along + 3).p : pointAlong(r.coords, r.cum, Math.min(r.distance, sn.along + 15)).p;
     if (haversine(at, target) < 2) return null;
     return clockOf(bearing(at, target), face.deg);
@@ -2098,7 +2135,7 @@ function App() {
     // v93: once the search is left or its words are cleared, the next search is a new one and is read out, also when it
     // finds the same places (saying «ماڵ» every day); within one search the same results are still not repeated
     if (sheet !== 'search' || query.trim().length < 2) { readKey.current = ''; return; }
-    if (mode !== 'blind' || searching || listening) return;
+    if (mode !== 'blind' || searching || listening || resultsFor.current !== query.trim()) return; // v97: never the places of another search
     const key = `${query.trim()}|${results.slice(0, 3).map((x) => x.id).join(',')}|${results.length}`;
     if (key === readKey.current) return;
     const typing = Date.now() - typedAt.current < 4000;
@@ -2121,7 +2158,7 @@ function App() {
   const searchSaid = useRef('');
   useEffect(() => {
     if (mode !== 'blind') return;
-    const now = sheet === 'search' ? query.trim() : '';
+    const now = sheet === 'search' ? `:${query.trim()}` : ''; // v97: leaving the page also counts when nothing is typed (a category being read)
     if (now !== searchSaid.current) { cancelSpeech('search'); kvMod.current?.kvDrop(); searchSaid.current = now; }
   }, [query, sheet, mode]);
   useEffect(() => { if (listening) cancelSpeech('search'); }, [listening]);
@@ -2200,7 +2237,7 @@ function App() {
   useEffect(() => {
     if (!nav || !pos) return;
     const r = nav.route; const cfg = cfgOf(r);
-    const snap = snapToLine(pos, r.coords, r.cum, nav.hint);
+    const snap = snapOnTrip(pos, r.coords, r.cum, nav.hint, nav.along);
     const remaining = r.distance - snap.along;
     // v46: a stop on the way was reached
     const nextStop = (r.stops || []).find((st) => !(nav.reached || []).some((q) => haversine(q, st) < 5));
@@ -2258,9 +2295,8 @@ function App() {
     if (stepIdx < 0) stepIdx = r.steps.length - 1;
     const next = r.steps[stepIdx];
     const toNext = next.along - snap.along;
-    // keyed by the place of the turn, so a re-route never repeats something already said
-    const stepKey = (st, i) => (st.maneuver?.location ? `${st.maneuver.location[0].toFixed(4)},${st.maneuver.location[1].toFixed(4)}` : `${r.id}-${i}`);
-    const key = stepKey(next, stepIdx);
+    // keyed by the place of the turn (v97: and the side it is reached from), so a re-route never repeats something already said
+    const key = stepKey(r, next, stepIdx);
     const isArrive = next.maneuver?.type === 'arrive';
     // "after N metres" is spoken when the real distance reaches N, so the voice and the banner agree
     if (Date.now() - nav.startedAt < 1500) { setNav((n) => n && { ...n, along: Math.max(n.along, snap.along), hint: snap.index, stepIdx, offDist: snap.dist }); return; } // greeting first
@@ -2281,7 +2317,7 @@ function App() {
       spoken.current[key + 'n'] = 1;
       const after = r.steps[stepIdx + 1];
       const chain = after && after.maneuver?.type !== 'arrive' && after.along - next.along < (r.blind ? 40 : 200);
-      if (chain) spoken.current[stepKey(after, stepIdx + 1) + 'f'] = 1; // "…then turn left" already said: no "after 150 m turn left" right after it
+      if (chain) spoken.current[stepKey(r, after, stepIdx + 1) + 'f'] = 1; // "…then turn left" already said: no "after 150 m turn left" right after it
       tell([...maneuverKeys(next), ...(chain ? ['then', ...maneuverKeys(after)] : [])]);
     }
     // v82: blind mode: crossings, "you are on the right path" every 80 m, and the way to turn when walking the wrong way
@@ -2389,7 +2425,7 @@ function App() {
     const moving = !!nav || demo || speed >= 8;
     const alertDist = Math.max(ALERT_RADIUS, Math.min(700, (speed / 3.6) * 16));
     const r = nav?.route;
-    const snap = r ? snapToLine(pos, r.coords, r.cum, nav.hint) : null;
+    const snap = r ? snapOnTrip(pos, r.coords, r.cum, nav.hint, nav.along) : null;
     const onRoute = r && snap.dist < 60;
     let closest = null;
     const blindTrip = !!r?.blind;
@@ -2432,7 +2468,7 @@ function App() {
         navigator.vibrate?.([120, 80, 120]);
         if (voiceOn && !pageQuiet()) say([`alert_${rep.type}`], { chime: rep.type === 'camera' ? 'camera' : rep.type === 'bump' ? 'bump' : 'default', valid: stillAhead });
       }
-      if (rep.type === 'camera' && rep.limit && speedCfg?.warn !== false && speed > rep.limit + 5 && !alerted.current[rep.id + 's']) {
+      if (rep.type === 'camera' && rep.limit && speedCfg?.warn !== false && !(nav ? nav.route.blind : mode === 'blind') && speed > rep.limit + 5 && !alerted.current[rep.id + 's']) {
         alerted.current[rep.id + 's'] = 1;
         if (voiceOn && !pageQuiet()) say(['speeding'], { chime: 'camera', valid: stillAhead });
       }
@@ -2566,7 +2602,7 @@ function App() {
     try {
       await loadVoice(); // which sounds are recorded decides between the clips and Android's own voice
       const bellOnly = soundMode === 'chime';
-      const plan = { on: true, voice: nativeVoice(), tol: speedCfg?.tol ?? 5, warn: speedCfg?.warn !== false, announce: speedCfg?.announce !== false, limitSaid: limitSeen.current.said || 0 };
+      const plan = { on: true, voice: nativeVoice(), tol: speedCfg?.tol ?? 5, warn: speedCfg?.warn !== false && mode !== 'blind', announce: speedCfg?.announce !== false && mode !== 'blind', limitSaid: limitSeen.current.said || 0 };
       const sp = bellOnly ? {} : nativeShape(['speeding']);
       plan.speedingText = sp.text || '';
       // the reports, nearest first
@@ -2638,7 +2674,7 @@ function App() {
     if (!KnNav) return;
     const t = setTimeout(() => sendWatchRef.current(), 1500);
     return () => clearTimeout(t);
-  }, [KnNav, !!nav, voiceOn, demo, soundMode, voiceOut, speedCfg]); // eslint-disable-line
+  }, [KnNav, !!nav, voiceOn, demo, soundMode, voiceOut, speedCfg, mode === 'blind']); // eslint-disable-line
   // the car went far (more than 10 km from the last list): a new list around it
   useEffect(() => {
     if (!KnNav || nav || !pos) return;
@@ -2696,6 +2732,8 @@ function App() {
       setLimitTick((t) => t + 1);
     }).catch(() => {});
   }, [pos]); // eslint-disable-line
+  // v97: the «نابینا» mode is for walking: in a car or bus in that mode nothing is said about speed (as v82 meant)
+  const noSpeedTalk = nav ? !!nav.route.blind : mode === 'blind';
   const roadLimit = useMemo(() => {
     if (!pos) return null;
     const [ci, cj] = limitCell(pos).split(',').map(Number);
@@ -2719,7 +2757,7 @@ function App() {
   const overCount = useRef(0);
   const lastSpeedWarn = useRef(0);
   useEffect(() => {
-    if (!roadLimit || !speed) { overCount.current = 0; return; }
+    if (!roadLimit || !speed || noSpeedTalk) { overCount.current = 0; return; }
     if (speed > roadLimit + tol) overCount.current++; else overCount.current = 0;
     if (overCount.current >= 3 && speedCfg?.warn !== false && Date.now() - lastSpeedWarn.current > 45000) {
       lastSpeedWarn.current = Date.now();
@@ -2749,15 +2787,30 @@ function App() {
 
   // ----- nearby categories -----
   const [catBusy, setCatBusy] = useState(null);
+  const catAsk = useRef(0);
+  const queryRef = useRef(''); queryRef.current = query;
   const searchCategory = async (cat) => {
     const at = pos || M.current?.getCenter() || DEFAULT_CENTER;
-    setCatBusy(cat.id); setQuery('');
+    const my = ++catAsk.current;
+    // v97: a newer category, or words typed meanwhile, win over a late answer
+    const mine = () => my === catAsk.current && queryRef.current.trim().length < 2;
+    if (mode === 'blind') cancelSpeech('search');
+    setCatBusy(cat.id); setQuery(''); queryRef.current = '';
     try {
       const items = await fetchNearby(cat, at);
+      if (!mine()) { if (my === catAsk.current) setCatBusy(null); return; }
+      resultsFor.current = '';
       setResults(items);
+      // v97: the blind mode also reads these places out (only words typed or spoken were read), and one of them can be
+      // picked by voice in the same way
+      if (items.length && modeRef.current === 'blind' && sheetRef.current === 'search') {
+        const list = items.slice(0, 3), here = posNow.current;
+        lastRead.current = { at: Date.now(), list };
+        say([`txt:${cat.label}، ${items.length} ئەنجام دۆزرایەوە. ${list.map((x, i) => `${PICK_WORDS[i]}: ${x.name}${here ? `، ${spokenDist(haversine(here, x.pos))}` : ''}`).join('. ')}`, ...(sttOn || SR ? ['pick_hint'] : [])], { interrupt: true, force: true, patient: true, tag: 'search' });
+      }
       if (!items.length) flash(`لە نزیکەوە هیچ «${cat.label}» نەدۆزرایەوە`, 'warn');
-    } catch { flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری نەخشە سەرقاڵە، دووبارە هەوڵ بدەرەوە', 'err'); }
-    setCatBusy(null);
+    } catch { if (mine()) flash(navigator.onLine === false ? 'ئینتەرنێت نییە — پەیوەندییەکەت بپشکنە' : 'سێرڤەری نەخشە سەرقاڵە، دووبارە هەوڵ بدەرەوە', 'err'); }
+    if (my === catAsk.current) setCatBusy(null);
   };
 
   // ----- install as an app on the phone (Add to Home screen) -----

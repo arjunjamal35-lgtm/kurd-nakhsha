@@ -756,6 +756,11 @@ public class KnNav extends Plugin {
         if (arrived) return due;
         double[] s = snap(la, lo);
         double d = s[0], a = s[1];
+        // v97: a road driven there and back (a stop in a dead-end road, a U-turn): both directions lie on the same line, so
+        // the trip stood still and the next turns were never said, or it jumped ahead (the same as snapOnTrip in geo.js)
+        double[] w = along - a > 20 ? near(la, lo, along - 30, along + (along - a) * 1.2 + 100)
+                : a - along > 60 ? near(la, lo, along - 20, along + 60) : null;
+        if (w != null && w[0] <= d + 12) { a = w[1]; hint = (int) w[2]; }
         // v89: a rough fix in the «نابینا» mode: no "off the route", and no progress from a fix beside the path
         if (maxAcc > 0 && acc > maxAcc) {
             if (!weakSaid && (!weakText.isEmpty() || weakKeys.length > 0)) {
@@ -870,6 +875,23 @@ public class KnNav extends Plugin {
             if (dd < bd) { bd = dd; ba = cum[i] + (cum[i + 1] - cum[i]) * t; bi = i; }
         }
         return new double[] { bd, ba, bi };
+    }
+
+    /** v97: the closest place on the route between two distances along it: { distance from it, along, index }. */
+    double[] near(double la, double lo, double from, double to) {
+        double bd = Double.MAX_VALUE, ba = 0; int bi = -1;
+        double kx = Math.cos(Math.toRadians(la)) * 111320.0, ky = 110540.0;
+        for (int i = indexAt(Math.max(0, from)); i < lat.length - 1 && cum[i] <= to; i++) {
+            double ax = (lon[i] - lo) * kx, ay = (lat[i] - la) * ky;
+            double dx = (lon[i + 1] - lon[i]) * kx, dy = (lat[i + 1] - lat[i]) * ky;
+            double len = cum[i + 1] - cum[i], len2 = dx * dx + dy * dy;
+            double t = len2 > 0 ? -(ax * dx + ay * dy) / len2 : 0;
+            // only the part of this piece that lies between the two distances
+            t = Math.max(len > 0 ? Math.max(0, (from - cum[i]) / len) : 0, Math.min(len > 0 ? Math.min(1, (to - cum[i]) / len) : 1, t));
+            double px = ax + dx * t, py = ay + dy * t, dd = Math.sqrt(px * px + py * py);
+            if (dd < bd) { bd = dd; ba = cum[i] + len * t; bi = i; }
+        }
+        return bi < 0 ? null : new double[] { bd, ba, bi };
     }
 
     private int indexAt(double a) {

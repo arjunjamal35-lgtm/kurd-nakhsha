@@ -134,8 +134,11 @@ function ensure(piece) {
     if (!v && st.status === 'ready') { kvWant(piece, -1); for (let i = 0; i < 60 && !v; i++) { await new Promise((r) => setTimeout(r, 250)); v = mem.get(key) || null; } }
     if (v) { remember(key, v); try { const c = await caches.open(AUDIO_CACHE); await c.put(key, new Response(v.buffer.slice(0), { headers: { 'Content-Type': 'application/octet-stream' } })); } catch { /* full */ } }
     return v || null;
-  })().finally(() => setTimeout(() => making.delete(key), 1000));
+  })();
   making.set(key, p);
+  // v97: a piece that did not come (dropped, no internet) is asked for again at once the next time, not after 1 s
+  const gone = () => { if (making.get(key) === p) making.delete(key); };
+  p.then((v) => { if (v) setTimeout(gone, 1000); else gone(); }, gone);
   return p;
 }
 /** v96: a sentence's pieces, asked for now (the nearest first): { texts, pcm: [Promise<Int16Array|null>] }, or null. */

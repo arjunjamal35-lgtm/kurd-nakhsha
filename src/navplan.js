@@ -4,7 +4,14 @@
 import { snapToLine, pointAlong, bearing } from './geo.js';
 
 // the place of the turn, as the page keys what it has already said
-export const stepKey = (route, st, i) => (st.maneuver?.location ? `${st.maneuver.location[0].toFixed(4)},${st.maneuver.location[1].toFixed(4)}` : `${route.id}-${i}`);
+// v97: and the side it is reached from. After a missed turn and a U-turn the same junction comes again from the other side
+// with another turn, which counted as already said: the driver heard nothing there
+export const stepKey = (route, st, i) => (st.maneuver?.location ? `${st.maneuver.location[0].toFixed(4)},${st.maneuver.location[1].toFixed(4)}${sideOf(route, st)}` : `${route.id}-${i}`);
+function sideOf(route, st) {
+  if (!route.coords || !(st.along > 4)) return '';
+  const h = bearing(pointAlong(route.coords, route.cum, Math.max(0, st.along - 15)).p, pointAlong(route.coords, route.cum, st.along - 2).p);
+  return `/${Math.round(h / 90) % 4}`;
+}
 
 const CHIME_OF = (type) => (type === 'camera' ? 'camera' : type === 'bump' ? 'bump' : 'default');
 

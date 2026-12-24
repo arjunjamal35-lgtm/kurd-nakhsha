@@ -51,6 +51,37 @@ export function snapToLine(p, coords, cum, hint = 0) {
   return best;
 }
 
+// v97: the same during a trip that already came to `along`. On a road driven there and back (a stop in a dead-end road, a
+// U-turn) both directions lie on the same line, and the closest place alone could be on the wrong one: the trip stood still
+// and the next turns were never said, or it jumped ahead at the junction. So:
+// - the place found is behind where the trip already was: the way back is looked for, the same line a little farther on
+//   (about as far past the turning point as the car has come back from it);
+// - the place found is far ahead: a place just as close where the trip is now wins.
+// On any other road there is no second place this close to the car, and the answer is the same as before.
+export function snapOnTrip(p, coords, cum, hint = 0, along = 0) {
+  const s = snapToLine(p, coords, cum, hint);
+  if (!coords || coords.length < 2) return s;
+  const back = along - s.along;
+  const o = back > 20 ? nearBetween(p, coords, cum, along - 30, along + back * 1.2 + 100) : back < -60 ? nearBetween(p, coords, cum, along - 20, along + 60) : null;
+  return o && o.dist <= s.dist + 12 ? { ...o, dist: s.dist } : s;
+}
+// the closest place on the line between two distances along it, or null
+function nearBetween(p, coords, cum, from, to) {
+  let lo = 0, hi = coords.length - 2; // the piece that holds `from`
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid + 1] >= from) hi = mid; else lo = mid + 1; }
+  let best = null;
+  for (let i = lo; i < coords.length - 1 && cum[i] <= to; i++) {
+    const a = project(coords[i], p), b = project(coords[i + 1], p);
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = cum[i + 1] - cum[i], len2 = dx * dx + dy * dy;
+    let t = len2 ? -(a[0] * dx + a[1] * dy) / len2 : 0;
+    // only the part of this piece that lies between the two distances
+    t = Math.max(len ? Math.max(0, (from - cum[i]) / len) : 0, Math.min(len ? Math.min(1, (to - cum[i]) / len) : 1, t));
+    const d = Math.hypot(a[0] + t * dx, a[1] + t * dy);
+    if (!best || d < best.dist) best = { dist: d, along: cum[i] + t * len, index: i };
+  }
+  return best;
+}
+
 // Point at a given distance along a polyline (used by demo drive)
 export function pointAlong(coords, cum, d) {
   if (d <= 0) return { p: coords[0], i: 0 };

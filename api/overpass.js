@@ -17,6 +17,7 @@ export default async function handler(req, res) {
   if ((tm && +tm[1] > 25) || /\[maxsize:/i.test(data)) return res.status(400).json({ error: 'bad query' });
   if (tooMany(req, 120, 600e3)) return res.status(429).json({ error: 'too_many' });
   const deadline = Date.now() + 28000;
+  let partial = '';
   for (const s of SERVERS) {
     const left = deadline - Date.now();
     if (left < 3000) break;
@@ -27,10 +28,19 @@ export default async function handler(req, res) {
       if (!r.ok) { clearTimeout(t); continue; }
       const text = await r.text().finally(() => clearTimeout(t)); // v77: the time limit covers reading the answer too
       if (!text.trim().startsWith('{')) continue; // some servers answer errors as XML/HTML
+      // v97: a busy server answers "200" with an empty or half list and a remark ("runtime error: Query timed out").
+      // That answer was kept for a day for everyone: "nothing found nearby". Now the next server is asked instead.
+      const remark = /"remark"\s*:\s*"([^"]*)"/.exec(text.slice(-2000))?.[1] || '';
+      if (/error|timed out|out of memory/i.test(remark)) { if (/"type"\s*:/.test(text) && text.length > partial.length) partial = text; continue; }
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
       return res.status(200).send(text);
     } catch { /* next server */ }
+  }
+  if (partial) { // half a list is better than none, but it is not kept
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(partial);
   }
   return res.status(502).json({ error: 'all overpass servers failed' });
 }

@@ -173,7 +173,7 @@ let curFin = null; // v74: ends the clip that is playing when the voice is stopp
 const audio = typeof Audio !== 'undefined' ? new Audio() : null;
 
 // resolves true when the clip played, false when the phone could not play it
-function playUrl(url, token) {
+function playUrl(url, token, maxMs = 12000) {
   return new Promise((res) => {
     if (!audio || token !== queueToken) return res(true);
     let done = false;
@@ -181,7 +181,7 @@ function playUrl(url, token) {
     audio.src = url;
     // a clip can hang (phone call, Bluetooth switch, app in background): never wait more than 12 s
     // v74: only pauses when this same clip is still the one playing (it used to cut off a later prompt)
-    const guard = setTimeout(() => { try { if (token === queueToken && curFin === fin) audio.pause(); } catch { /* ignore */ } fin(true); }, 12000);
+    const guard = setTimeout(() => { try { if (token === queueToken && curFin === fin) audio.pause(); } catch { /* ignore */ } fin(true); }, maxMs); // v97: a long sentence made on the spot gives its own length (it was cut after 12 s)
     const fin0 = fin; fin = (ok) => { clearTimeout(guard); fin0(ok); };
     curFin = fin;
     audio.onended = () => fin(true);
@@ -246,7 +246,8 @@ async function sayText(text, token, patient) {
     // the pieces after it that are already there go in the same sound (no gap of waiting between them)
     while (i + parts.length < plan.pcm.length) { const nx = await within(plan.pcm[i + parts.length], 0); if (!nx) break; parts.push(nx); }
     const u = URL.createObjectURL(wavOf(parts, plan.rate));
-    try { await playUrl(u, token); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
+    const ms = parts.reduce((a, x) => a + x.length, 0) / (plan.rate || 22050) * 1000 + parts.length * 120;
+    try { await playUrl(u, token, Math.max(12000, ms * 1.15 + 3000)); } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
     if (token !== queueToken) return;
     i += parts.length;
   }
@@ -403,7 +404,19 @@ async function nativeItems(keys, bell, useTts, ttsOk, patient = false) {
       const until = Date.now() + (patient ? 6000 : 1500);
       const parts = [];
       for (const p of plan.pcm) { const v = await within(p, Math.max(0, until - Date.now())); if (!v) break; parts.push(v); }
-      if (parts.length === plan.pcm.length) { const b64 = await blobB64(wavOf(parts, plan.rate)); if (b64) { items.push({ b64, ext: 'wav' }); return items; } }
+      if (parts.length === plan.pcm.length) {
+        // v97: in sounds of at most about 10 s each: the Android player gives every sound 15 s, and a long sentence
+        // (three search results with their distances) sent as one sound lost its end
+        const groups = [];
+        let len = 0;
+        for (const v of parts) {
+          const s = v.length / (plan.rate || 22050);
+          if (!groups.length || len + s > 10) { groups.push([]); len = 0; }
+          groups[groups.length - 1].push(v); len += s + 0.12;
+        }
+        const wavs = await Promise.all(groups.map((g) => blobB64(wavOf(g, plan.rate))));
+        if (wavs.every(Boolean)) { wavs.forEach((b64) => items.push({ b64, ext: 'wav' })); return items; }
+      }
     }
     if (!useTts || !ttsOk) return items.length ? items : null;
     items.push({ text });
@@ -455,17 +468,25 @@ let spokeAt = 0;
 export const lastSpokeAt = () => spokeAt;
 // v96: a tag (e.g. 'search') lets cancelSpeech(tag) stop that speech, playing or waiting, without touching the rest
 const tagTok = {};
-let curTag = null, curNative = false;
+// v97: the speech now playing: { tag, native, route }. Its own object, so an older one that ends late (it was cut by a
+// newer one) can't wipe out what is known about the newer one: cancelSpeech then did not find it
+let cur = null;
 export function cancelSpeech(tag) {
   tagTok[tag] = (tagTok[tag] || 0) + 1;
-  if (curTag !== tag) return;
+  if (!cur || cur.tag !== tag) return;
   queueToken++;
   try { audio?.pause(); } catch { /* ignore */ }
   if (curFin) { const f = curFin; curFin = null; f(true); }
   try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
-  // the Android player ends what it plays when it is given something new: a moment of silence
-  if (curNative && knAudio) { try { knAudio.play({ items: [{ b64: SILENT_WAV, ext: 'wav' }], route: 'phone' }); } catch { /* ignore */ } }
+  hushNative();
 }
+// the Android player ends what it plays when it is given something new: a moment of silence, sent the same way
+function hushNative() {
+  if (!cur?.native || !knAudio) return;
+  try { Promise.resolve(knAudio.play({ items: [{ b64: SILENT_WAV, ext: 'wav' }], route: cur.route })).catch(() => {}); } catch { /* ignore */ }
+}
+/** v97: everything quiet now, also what the Android player is saying (before the microphone opens in the blind mode). */
+export function hushVoice() { hushNative(); stopVoice(); }
 const SILENT_WAV = 'UklGRiwAAABXQVZFZm10IBAAAAABAAEAIlYAAESsAAACABAAZGF0YQgAAAAAAAAAAAAAAA==';
 export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null, force = false, patient = false, tag = null } = {}) {
   spokeAt = Date.now();
@@ -475,17 +496,18 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
   const gen = generation;
   if (chimeOnly && !force) { keys = []; bell = bell || 'default'; useTts = false; }
   else if (chimeAlways && !force && keys && keys.length) bell = bell || 'default';
+  const me = { tag, native: false, route: 'media' };
   const work = async () => {
     if (gen !== generation || !live()) return;
     if (valid && !valid()) return;
-    curTag = tag; curNative = false;
+    cur = me;
     if (route !== 'media' && knAudio) {
       const info = await knInfo();
       if (info.items) {
         const r = toNative(route, info);
         const items = await nativeItems(keys, bell, useTts, !!info.tts, patient);
         if (gen !== generation || !live() || (valid && !valid())) return;
-        if (items) { curNative = true; try { const res = await Promise.resolve(knAudio.play({ items, route: r })); return { route: r, ...(res || {}) }; } catch { /* fall back to the web player */ } finally { curNative = false; } }
+        if (items) { me.native = true; me.route = r; try { const res = await Promise.resolve(knAudio.play({ items, route: r })); return { route: r, ...(res || {}) }; } catch { /* fall back to the web player */ } finally { me.native = false; } }
       }
     }
     if (route !== 'media' && knAudio && !(nativeInfo && nativeInfo.items)) {
@@ -501,7 +523,8 @@ export function say(keys, { useTts = true, interrupt = false, chime: bell = null
     return { route: 'web' };
   };
   // whatever happens inside, the queue moves on after 20 s, so one stuck prompt can't silence the rest of the trip
-  const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, 20000))]).finally(() => { curTag = null; curNative = false; });
+  // (v97: 45 s for something the person asked for: three search results with their distances take about 20 s to say)
+  const job = () => Promise.race([work().catch(() => {}), new Promise((r) => setTimeout(r, patient ? 45000 : 20000))]).finally(() => { if (cur === me) cur = null; });
   chain = chain.then(job, job);
   return chain;
 }
