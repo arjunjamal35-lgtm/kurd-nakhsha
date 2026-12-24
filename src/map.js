@@ -43,7 +43,7 @@ const DOT_SVG = `
   <circle cx="30" cy="30" r="11" fill="#1a8cff" stroke="#fff" stroke-width="4"/>
 </svg>`;
 
-const el = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; };
+const el = (cls, html) => { const d = document.createElement('div'); d.className = cls; d.innerHTML = html; d.setAttribute('role', 'img'); return d; }; // v91: role, so a screen reader may read the marker's label
 
 /* ---------- map colours: soft, high-contrast roads ---------- */
 const PALETTES = {

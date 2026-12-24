@@ -394,7 +394,12 @@ export const voiceRouteNow = () => route;
 
 // { valid: () => bool } is checked right before the prompt plays: an alert that waited in the queue
 // is dropped if it no longer applies (e.g. the car already passed the camera)
+// v91: when the app last started to say something (a message shown on screen in the blind mode is also said, unless
+// the app already said something about it)
+let spokeAt = 0;
+export const lastSpokeAt = () => spokeAt;
 export function say(keys, { useTts = true, interrupt = false, chime: bell = null, valid = null, force = false } = {}) {
+  spokeAt = Date.now();
   if (interrupt) stopVoice();
   const gen = generation;
   if (chimeOnly && !force) { keys = []; bell = bell || 'default'; useTts = false; }

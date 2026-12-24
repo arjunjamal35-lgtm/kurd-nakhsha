@@ -150,3 +150,43 @@ export function routeJunctions(rawSteps, snapAlong, turnAlongs, total) {
   for (const a of out) if (!kept.length || a - kept[kept.length - 1] >= 40) kept.push(a);
   return kept;
 }
+
+/* ---------- v91: short tones for the voice search (start: high, end: low) ---------- */
+let toneCtx = null;
+export function tone(freq = 880, ms = 140) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    toneCtx = toneCtx || new AC();
+    if (toneCtx.state === 'suspended') toneCtx.resume().catch(() => {});
+    const o = toneCtx.createOscillator(), g = toneCtx.createGain();
+    o.frequency.value = freq; o.type = 'sine';
+    const t = toneCtx.currentTime;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+    o.connect(g); g.connect(toneCtx.destination); o.start(t); o.stop(t + ms / 1000 + 0.02);
+  } catch { /* no sound */ }
+}
+// v91: stops a recording by itself once the person has spoken and then been quiet for a moment (so a blind person
+// does not have to find the button again). Returns a function that stops the watching.
+export function watchSilence(stream, onDone, { quietMs = 1300, noSpeechMs = 6000 } = {}) {
+  let ctx, src, an, id, stopped = false;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return () => {};
+    ctx = new AC(); src = ctx.createMediaStreamSource(stream); an = ctx.createAnalyser(); an.fftSize = 1024; src.connect(an);
+  } catch { return () => {}; }
+  const buf = new Float32Array(an.fftSize);
+  const t0 = Date.now(); let floor = 0, n = 0, spoke = 0, quietSince = 0;
+  const stop = () => { if (stopped) return; stopped = true; clearInterval(id); try { src.disconnect(); ctx.close(); } catch { /* ignore */ } };
+  id = setInterval(() => {
+    an.getFloatTimeDomainData(buf);
+    let sum = 0; for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    const rms = Math.sqrt(sum / buf.length), now = Date.now();
+    if (now - t0 < 350) { floor += rms; n++; return; } // the room's own noise first
+    const thr = Math.max(0.015, (n ? floor / n : 0) * 2.5);
+    if (rms > thr) { spoke = spoke || now; quietSince = 0; }
+    else if (spoke && now - spoke > 300) { quietSince = quietSince || now; if (now - quietSince > quietMs) { stop(); onDone(); } }
+    if (!spoke && now - t0 > noSpeechMs) { stop(); onDone(); }
+  }, 100);
+  return stop;
+}

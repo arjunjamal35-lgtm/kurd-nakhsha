@@ -23,9 +23,9 @@ const OfflineMap = React.lazy(() => loadOfflineMap().catch(() => ({ default: Off
 function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشەی بێ ئینتەرنێت ئێستا ناکرێتەوە. کاتێک ئینتەرنێت هاتەوە، ئەپەکە دابخە و بیکەرەوە.</p>; }
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
-import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways } from './voice.js';
+import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt } from './voice.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
-import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS } from './blind.js';
+import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS, tone, watchSilence } from './blind.js';
 
 // v46: anything that came from the shared cloud is shown as plain text, never as HTML
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
@@ -56,7 +56,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '90'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '91'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 21; // v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -898,7 +898,34 @@ function App() {
   const sunAt = pos || DEFAULT_CENTER;
   const night = (() => { const now = Date.now(); const t = sunTimes(now, sunAt[0], sunAt[1]); return now < t.rise || now > t.set; })();
   const dark = theme === 'dark' || (theme === 'auto' && night);
-  const flash = useCallback((text, kind = 'ok') => setToast({ text, kind, t: Date.now() }), []);
+  // v91: in the blind mode a message on screen is also said (a screen reader would not read it, and a blind person
+  // can't see it), unless the app already said something about it just before or just after
+  const modeRef = useRef(mode); modeRef.current = mode;
+  const flashSaid = useRef({ text: '', at: 0 });
+  const lastToast = useRef({ text: '', t: 0 });
+  const flash = useCallback((text, kind = 'ok', opts) => {
+    // v91: the same message again within 8 s is not shown again (a screen reader would read it every time)
+    if (lastToast.current.text === text && Date.now() - lastToast.current.t < 8000) return;
+    lastToast.current = { text, t: Date.now() };
+    setToast({ text, kind, t: Date.now() });
+    if (modeRef.current !== 'blind' || !text || opts?.quiet) return; // quiet: the caller says it itself
+    const at = Date.now();
+    // the same message again within 30 s (e.g. "GPS is not answering", which the phone can report every few seconds) is not said again
+    const F = flashSaid.current;
+    if (F.text === text && at - F.at < 30000) return;
+    setTimeout(() => { if (lastSpokeAt() < at - 1200) { flashSaid.current = { text, at }; say([`txt:${text}`], { force: true }); } }, 450);
+  }, []);
+  // v91: a window over the page (menu, news): a screen reader goes into it when it opens, and back to where it was after
+  const dialogPrev = useRef(null);
+  const dialogFocus = useCallback((node) => {
+    if (node) {
+      dialogPrev.current = document.activeElement;
+      setTimeout(() => { try { node.focus({ preventScroll: true }); } catch { /* ignore */ } }, 50);
+    } else {
+      const back = dialogPrev.current; dialogPrev.current = null;
+      setTimeout(() => { try { if (back && document.contains(back)) back.focus({ preventScroll: true }); } catch { /* ignore */ } }, 50);
+    }
+  }, []);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3000); return () => clearTimeout(t); }, [toast]);
 
   const routes = Array.isArray(routeSets[mode]) ? routeSets[mode] : [];
@@ -1448,7 +1475,11 @@ function App() {
         if (p.coords.accuracy > 80 && lastFix.current) return;
         if (!demoRef.current) handleFix([p.coords.latitude, p.coords.longitude], p.coords.heading, p.coords.speed);
       },
-      (e) => { setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) stopGpsWatch(); flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err'); },
+      (e) => {
+        // v91: a timeout while fixes still come in (the phone reports one now and then) is not "the GPS is not answering"
+        if (e.code !== 1 && lastFixAt.current && Date.now() - lastFixAt.current < 15000) return;
+        setGpsState(e.code === 1 ? 'denied' : 'error'); if (e.code === 1) stopGpsWatch(); flash(e.code === 1 ? 'مۆڵەتی شوێن بدە بە ئەپەکە (Settings › Location)' : 'GPS وەڵام نادات…', 'err');
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   }
@@ -1659,9 +1690,13 @@ function App() {
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks = [];
     rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    let stopWatch = () => {};
     rec.onstop = async () => {
+      stopWatch();
       stream.getTracks().forEach((t) => t.stop());
       recRef.current = null;
+      if (mode === 'blind') tone(440, 120); // v91: "I stopped listening"
+      if (chunks.reduce((n, c) => n + c.size, 0) < 1000) { setListening(false); flash('هیچ دەنگێک نەبیسترا، دووبارە هەوڵ بدەرەوە', 'warn'); return; }
       const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
       setSearching(true);
       try {
@@ -1691,8 +1726,17 @@ function App() {
     };
     recRef.current = rec;
     setListening(true); setSheet('search'); setQuery('');
-    rec.start();
-    setTimeout(() => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); }, 6000);
+    // v91: the blind mode: the app and a screen reader are quiet first, a short tone says "speak now", and the recording
+    // stops by itself once the person has spoken and paused (or after 8 s); a second tap still stops it at once
+    const blindRec = mode === 'blind';
+    if (blindRec) { stopVoice(); tone(880, 140); }
+    const begin = () => {
+      if (recRef.current !== rec) return;
+      try { rec.start(); } catch { recRef.current = null; setListening(false); stream.getTracks().forEach((t) => t.stop()); return; }
+      if (blindRec) stopWatch = watchSilence(stream, () => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); });
+      setTimeout(() => { if (recRef.current === rec && rec.state === 'recording') rec.stop(); }, blindRec ? 8000 : 6000);
+    };
+    if (blindRec) setTimeout(begin, 250); else begin();
   };
 
   // places saved earlier with no name ("…"): look the name up once
@@ -1780,6 +1824,22 @@ function App() {
     setMode(k);
     if (k === 'blind') { startCompass().catch(() => {}); primeAudio(); flash('دۆخی نابینا چالاک کرا'); say(['txt:دۆخی نابینا چالاک کرا', ...(NATIVE && apkMine?.build >= 20 ? ['vol_help'] : [])], { interrupt: true, force: true }); }
   };
+  // v91: the blind mode with a screen reader: the map is skipped, the page language is Arabic when the phone has no
+  // Kurdish voice (so TalkBack/VoiceOver read the Kurdish letters with an Arabic voice, not an English one)
+  useEffect(() => {
+    const blind = mode === 'blind';
+    const cv = mapEl.current?.querySelector('canvas');
+    if (cv) { if (blind) cv.setAttribute('tabindex', '-1'); else cv.setAttribute('tabindex', '0'); }
+    const setLang = () => {
+      let v = [];
+      try { v = window.speechSynthesis?.getVoices?.() || []; } catch { v = []; }
+      const ku = v.some((x) => /^(ckb|ku)/i.test(x.lang));
+      document.documentElement.lang = blind && !ku ? 'ar' : 'ckb';
+    };
+    setLang();
+    try { window.speechSynthesis?.addEventListener?.('voiceschanged', setLang); } catch { /* ignore */ }
+    return () => { try { window.speechSynthesis?.removeEventListener?.('voiceschanged', setLang); } catch { /* ignore */ } };
+  }, [mode]);
   // v83: the vibration test says why when the phone can't vibrate (shown and spoken, as a blind person sees no message)
   const testVibration = () => {
     primeAudio();
@@ -1796,7 +1856,7 @@ function App() {
     const help = NATIVE
       ? 'ئەگەر هیچت هەست پێ نەکرد، لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە، و دۆخی بێدەنگی تەواو (Do Not Disturb) بکوژێنەوە'
       : 'ئەگەر هیچت هەست پێ نەکرد، مۆبایلەکە لە دۆخی بێدەنگ دەربهێنە و بیخە سەر دەنگ یان لەرینەوە، چونکە Chrome لە دۆخی بێدەنگدا نالەرێتەوە. هەروەها لەرینەوە لە ڕێکخستنەکانی مۆبایل داگیرسێنە. ئەپی ئەندرۆیدی Kurd Nakhsha باشتر دەلەرێتەوە';
-    flash(help, 'warn');
+    flash(help, 'warn', { quiet: true });
     setTimeout(() => say([`txt:${help}`], { force: true }), 4500); // after the pulses, so the voice does not cover them
   };
   const blindAnnounce = useRef(0); // the person asked to search in the blind mode: the results are read out
@@ -2962,7 +3022,7 @@ function App() {
 
   return (
     <div ref={rootRef} className={`kw ${dark ? 'dark' : ''} sheet-${sheet} ${blindUi ? 'kw-blind' : ''}`}>
-      <div ref={mapEl} className="kw-map" />
+      <div ref={mapEl} className="kw-map" aria-hidden={mode === 'blind' ? true : undefined} />
       {mapFail && (
         <div className="kw-map-fail">
           <b>نەخشەکە لەم ئامێرەدا دەست پێنەکرد</b>
@@ -2983,7 +3043,7 @@ function App() {
       {sheet === 'home' && !nav && mode === 'blind' && (
         <div className="kw-blind-home" role="group" aria-label="دۆخی نابینا">
           <button className="kw-blind-btn main" onClick={whereAmI}><MapPin size={30} /><span>لە کوێم؟</span></button>
-          {(sttOn || SR) && <button className={`kw-blind-btn ${listening ? 'rec' : ''}`} onClick={() => { blindAnnounce.current = Date.now(); (sttOn ? voiceSearch : browserVoice)(); }}><Mic size={30} /><span>{listening ? 'گوێ دەگرم…' : 'بە دەنگ بگەڕێ'}</span></button>}
+          {(sttOn || SR) && <button className={`kw-blind-btn ${listening ? 'rec' : ''}`} aria-label="بە دەنگ بگەڕێ" onClick={() => { blindAnnounce.current = Date.now(); (sttOn ? voiceSearch : browserVoice)(); }}><Mic size={30} /><span aria-hidden="true">{listening ? 'گوێ دەگرم…' : 'بە دەنگ بگەڕێ'}</span></button>}
           <button className="kw-blind-btn" onClick={() => { blindAnnounce.current = Date.now(); setSheet('search'); }}><Search size={30} /><span>بۆ کوێ دەچیت؟</span></button>
           {whereText && <p className="kw-blind-said" dir="auto">{whereText}</p>}
         </div>
@@ -3069,7 +3129,7 @@ function App() {
               <button className={`kw-style-tile ${view3d ? 'on' : ''}`} onClick={() => setView3d(!view3d)}><i className="pv-3d"><b>3D</b></i><span>{view3d ? '3D چالاکە' : 'سێ ڕەهەندی'}</span></button>
             </div>
             <div className="kw-style-row"><span>{dark ? <Moon size={17} /> : <Sun size={17} />} ڕووکار</span>
-              <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div>
+              <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div>
             </div>
           </div>
         </div>
@@ -3202,11 +3262,13 @@ function App() {
         <div className="kw-full">
           <div className="kw-full-head">
             <button className="kw-icon" onClick={() => { setSheet(savingFor === 'fav' ? 'favs' : 'home'); setSavingFor(null); setQuery(''); }} aria-label="گەڕانەوە"><ChevronLeft size={24} style={{ transform: 'scaleX(-1)' }} /></button>
-            <div className="kw-input"><Search size={19} /><input autoFocus value={query} onChange={(e) => { setQuery(e.target.value); setVoiceHeard(null); }} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
-              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label={listening ? 'تەواوبوونی قسەکردن' : 'گەڕانی دەنگی'}><Mic size={18} /></button> : null}
+            <div className="kw-input"><Search size={19} /><input autoFocus={!listening} value={query} onChange={(e) => { setQuery(e.target.value); setVoiceHeard(null); }} placeholder={listening ? 'قسە بکە… (بۆ تەواوکردن 🎙 دابگرە)' : savingFor ? (savingFor === 'home' ? 'ناونیشانی ماڵ بنووسە' : savingFor === 'fav' ? 'شوێنی دڵخواز بدۆزەرەوە' : 'ناونیشانی کار بنووسە') : 'شوێن، شەقام یان شار'} />
+              {searching ? <LoaderCircle className="spin" size={18} /> : query ? <button className="kw-icon sm" onClick={() => setQuery('')} aria-label="سڕینەوەی نووسین"><X size={17} /></button> : (sttOn || (mode === 'blind' && SR)) ? <button className={`kw-icon sm ${listening ? 'rec' : ''}`} onClick={sttOn ? voiceSearch : browserVoice} aria-label="گەڕانی دەنگی"><Mic size={18} /></button> : null}
             </div>
           </div>
           <div className="kw-full-body">
+            {/* v91: a screen reader hears how many places were found (the blind mode reads them out itself) */}
+            {mode !== 'blind' && <span className="kw-sr" role="status" aria-live="polite">{query.trim().length >= 2 ? (searching ? 'دەگەڕێم…' : results.length ? `${results.length} ئەنجام دۆزرایەوە` : '') : ''}</span>}
             {voiceHeard && query === voiceHeard.q && (
               <div className="kw-heard">
                 <small>{voiceHeard.heard && voiceHeard.heard !== voiceHeard.q ? `بیستم: «${voiceHeard.heard}»` : 'ئەوەی بیستم'}</small>
@@ -3248,7 +3310,7 @@ function App() {
                 <button className="kw-row-x" onClick={() => removeRecent(i)} aria-label="سڕینەوە"><Trash2 size={18} /></button>
               </div>
             ))}
-            {query.trim().length >= 2 && !searching && results.length === 0 && <p className="kw-hint">{navigator.onLine === false && !offlinePlacesReady() ? 'ئینتەرنێت نییە. کاتێک گەڕایەوە دووبارە بگەڕێ.' : 'هیچ ئەنجامێک نییە. بە ئینگلیزی یان عەرەبی تاقی بکەرەوە.'}</p>}
+            {query.trim().length >= 2 && !searching && results.length === 0 && <p className="kw-hint" role="status">{navigator.onLine === false && !offlinePlacesReady() ? 'ئینتەرنێت نییە. کاتێک گەڕایەوە دووبارە بگەڕێ.' : 'هیچ ئەنجامێک نییە. بە ئینگلیزی یان عەرەبی تاقی بکەرەوە.'}</p>}
           </div>
         </div>
       )}
@@ -3279,7 +3341,7 @@ function App() {
           <div className="kw-routes-head"><button className="kw-icon" aria-label="داخستن" onClick={() => { setRouteSets(EMPTY_SETS); setSheet(place ? 'place' : 'home'); M.current?.resetView(); }}><X size={20} /></button><div><small>بۆ</small><b>{place?.name}</b></div></div>
           <div className="kw-modes">
             {Object.entries(MODES).map(([k, m]) => (
-              <button key={k} className={mode === k ? 'on' : ''} onClick={() => chooseMode(k)} aria-pressed={mode === k}><i><m.Icon size={20} /></i><span>{m.label}</span><b>{modeTime(k)}</b></button>
+              <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => chooseMode(k)} aria-pressed={mode === k}><i><m.Icon size={20} /></i><span>{m.label}</span><b>{modeTime(k)}</b></button>
             ))}
           </div>
           {active && (
@@ -3363,7 +3425,7 @@ function App() {
         <div className="kw-sheet kw-along-sheet">
           <Grab onDown={() => setSheet('nav')} />
           <div className="kw-place-head"><h2>لەسەر ڕێگاکەم</h2><button className="kw-icon" aria-label="داخستن" onClick={() => setSheet('nav')}><X size={20} /></button></div>
-          <div className="kw-cats">{CATEGORIES.map((c) => <button key={c.id} className={along.cat?.id === c.id ? 'on' : ''} onClick={() => searchAlong(c)}>{c.emoji} {c.label}</button>)}</div>
+          <div className="kw-cats">{CATEGORIES.map((c) => <button key={c.id} className={along.cat?.id === c.id ? 'on' : ''} aria-pressed={along.cat?.id === c.id} onClick={() => searchAlong(c)}>{c.emoji} {c.label}</button>)}</div>
           {along.list === 'loading' && <div className="kw-loading"><LoaderCircle className="spin" size={22} /> دەگەڕێم…</div>}
           {along.list === 'error' && <p className="kw-hint">نەدۆزرایەوە — دووبارە هەوڵ بدەرەوە.</p>}
           {Array.isArray(along.list) && !along.list.length && <p className="kw-hint">هیچ {along.cat?.label} لە نزیک ڕێگاکەت نەدۆزرایەوە.</p>}
@@ -3392,7 +3454,7 @@ function App() {
           )}
           {reportType && (
             <>
-              <div className="kw-subs">{reportById[reportType].subs.map((s) => <button key={s} className={reportSub === s ? 'on' : ''} onClick={() => setReportSub(s)}>{s}</button>)}</div>
+              <div className="kw-subs">{reportById[reportType].subs.map((s) => <button key={s} className={reportSub === s ? 'on' : ''} aria-pressed={reportSub === s} onClick={() => setReportSub(s)}>{s}</button>)}</div>
               {reportType === 'camera' && (
                 <>
                   <div className="kw-sub-title">سنووری خێرایی (km/h)</div>
@@ -3420,7 +3482,7 @@ function App() {
 
       {sheet === 'menu' && (
         <div className="kw-drawer-bg" onClick={closeMenu}>
-          <aside className="kw-drawer" onClick={(e) => e.stopPropagation()} {...swipeToClose(closeMenu)}>
+          <aside className="kw-drawer" role="dialog" aria-modal="true" aria-label="لیست" tabIndex={-1} ref={dialogFocus} onKeyDown={(e) => { if (e.key === 'Escape') closeMenu(); }} onClick={(e) => e.stopPropagation()} {...swipeToClose(closeMenu)}>
             <div className="kw-drawer-head"><img src="/icon-192.png" alt="" /><div onClick={() => { adminTaps.current += 1; const left = 5 - adminTaps.current; if (left <= 0) { setShowAdmin(true); if (left === 0) flash(cloud.on ? 'بەشی بەڕێوەبەر کرایەوە ↓' : 'سەرەتا Firebase پێویستە (firebase.json)', cloud.on ? 'ok' : 'err'); } else if (adminTaps.current >= 2) flash(`${left} جاری تر`); }}><b>Kurd Nakhsha</b><small>ڕێگای باشتر بۆ هەمووان</small></div><button className="kw-icon kw-drawer-x" onClick={closeMenu} aria-label="داخستن"><X size={22} /></button></div>
             {(showAdmin || admin) && cloud.on && (
               <button className="kw-setting kw-admin-row" onClick={() => (admin ? adminSignOut() : NATIVE ? flash('بۆ بەڕێوەبەر، ئەپەکە لە Chrome بکەرەوە (Google ڕێگە نادات لە ناو ئەپ)', 'warn') : adminSignIn().catch((e) => flash(`چوونەژوورەوە سەرکەوتوو نەبوو (${e.code || 'error'})`, 'err')))}>
@@ -3429,33 +3491,33 @@ function App() {
               </button>
             )}
             <div className="kw-setting"><span>{dark ? <Moon size={19} /> : <Sun size={19} />} ڕووکاری نەخشە</span>
-              <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} onClick={() => setTheme(k)}>{l}</button>)}</div>
+              <div className="kw-seg">{[['auto', 'خۆکار'], ['light', 'ڕووناک'], ['dark', 'تاریک']].map(([k, l]) => <button key={k} className={theme === k ? 'on' : ''} aria-pressed={theme === k} onClick={() => setTheme(k)}>{l}</button>)}</div>
             </div>
             <div className="kw-setting"><span><Box size={19} /> شێوەی نەخشە</span>
-              <div className="kw-seg">{[[false, 'ئاسایی'], [true, '3D']].map(([k, l]) => <button key={l} className={view3d === k ? 'on' : ''} onClick={() => { setView3d(k); }}>{l}</button>)}</div>
+              <div className="kw-seg">{[[false, 'ئاسایی'], [true, '3D']].map(([k, l]) => <button key={l} className={view3d === k ? 'on' : ''} aria-pressed={view3d === k} onClick={() => { setView3d(k); }}>{l}</button>)}</div>
             </div>
             <div className="kw-setting"><span><Layers size={19} /> وێنەی نەخشە</span>
-              <div className="kw-seg">{[[false, 'نەخشە'], [true, 'ساتەلایت']].map(([k, l]) => <button key={l} className={sat === k ? 'on' : ''} onClick={() => setSat(k)}>{l}</button>)}</div>
+              <div className="kw-seg">{[[false, 'نەخشە'], [true, 'ساتەلایت']].map(([k, l]) => <button key={l} className={sat === k ? 'on' : ''} aria-pressed={sat === k} onClick={() => setSat(k)}>{l}</button>)}</div>
             </div>
             <button className="kw-setting" onClick={() => { closeMenu(); setSheet('favs'); }}><span><Star size={19} /> شوێنە دڵخوازەکان</span><small>{favs.length ? `${favs.length} شوێن` : 'هیچ نییە'}</small></button>
             <div className="kw-setting kw-speed-set"><span><Gauge size={19} /> سنووری خێرایی</span>
               <button className="kw-speed-opt" onClick={() => setSpeedCfg((c) => ({ ...c, announce: c.announce === false }))}><small>گوتنی سنووری نوێ بە دەنگ</small><i className={`kw-switch ${speedCfg.announce !== false ? 'on' : ''}`} /></button>
               <button className="kw-speed-opt" onClick={() => setSpeedCfg((c) => ({ ...c, warn: c.warn === false }))}><small>ئاگادارکردنەوە کاتێک خێراتر دەڕۆیت</small><i className={`kw-switch ${speedCfg.warn !== false ? 'on' : ''}`} /></button>
               <div className="kw-speed-opt"><small>ئاگادارکردنەوە دوای</small>
-                <div className="kw-seg">{[0, 5, 10].map((t) => <button key={t} className={(speedCfg.tol ?? 5) === t ? 'on' : ''} onClick={() => setSpeedCfg((c) => ({ ...c, tol: t }))}>{t ? `+${t}` : 'یەکسەر'}</button>)}</div>
+                <div className="kw-seg">{[0, 5, 10].map((t) => <button key={t} className={(speedCfg.tol ?? 5) === t ? 'on' : ''} aria-pressed={(speedCfg.tol ?? 5) === t} onClick={() => setSpeedCfg((c) => ({ ...c, tol: t }))}>{t ? `+${t}` : 'یەکسەر'}</button>)}</div>
               </div>
             </div>
             <div className="kw-setting kw-vehicle-row"><span><Car size={19} /> ئایکۆنی ئۆتۆمبێل</span>
               <div className="kw-vehicles">
                 {Object.entries(VEHICLES).map(([k, v]) => (
-                  <button key={k} className={vehicle === k ? 'on' : ''} onClick={() => { setVehicle(k); flash(`${v.label} هەڵبژێردرا`); }}>
+                  <button key={k} className={vehicle === k ? 'on' : ''} aria-pressed={vehicle === k} onClick={() => { setVehicle(k); flash(`${v.label} هەڵبژێردرا`); }}>
                     <span dangerouslySetInnerHTML={{ __html: vehicleSvg(k, 46) }} /><small>{v.label}</small>
                   </button>
                 ))}
               </div>
             </div>
             <div className="kw-setting"><span><Route size={19} /> شێوازی گەشت</span>
-              <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => chooseMode(k)}>{m.label}</button>)}</div>
+              <div className="kw-seg">{Object.entries(MODES).map(([k, m]) => <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => chooseMode(k)}>{m.label}</button>)}</div>
             </div>
             {mode === 'blind' && (
               <div className="kw-setting kw-blind-help"><span><Accessibility size={19} /> دۆخی نابینا</span>
@@ -3480,11 +3542,11 @@ function App() {
             {NATIVE && <React.Suspense fallback={null}><OfflineMap native={NATIVE} flash={flash} nav={!!nav} onOldApp={openApkDownload} /></React.Suspense>}
             <button className="kw-setting" onClick={() => setSheet('voice')}><span><AudioLines size={19} /> دەنگی کوردی</span><small>{voiceInfo.ready}/{voiceInfo.total} ئامادەیە</small></button>
             <div className="kw-setting"><span>{soundMode === 'chime' ? <Bell size={19} /> : soundMode === 'off' ? <VolumeX size={19} /> : <Volume2 size={19} />} ڕێنمایی دەنگی</span>
-              <div className="kw-seg kw-seg-4">{[['voice', 'قسە'], ['both', 'قسە و زەنگ'], ['chime', 'تەنها زەنگ'], ['off', 'بێدەنگ']].map(([k, l]) => <button key={k} className={soundMode === k ? 'on' : ''} onClick={() => setSoundMode(k)}>{l}</button>)}</div>
+              <div className="kw-seg kw-seg-4">{[['voice', 'قسە'], ['both', 'قسە و زەنگ'], ['chime', 'تەنها زەنگ'], ['off', 'بێدەنگ']].map(([k, l]) => <button key={k} className={soundMode === k ? 'on' : ''} aria-pressed={soundMode === k} onClick={() => setSoundMode(k)}>{l}</button>)}</div>
             </div>
             {KnAudio && (
               <div className="kw-setting kw-voice-out"><span><Waves size={19} /> دەنگ لە ئۆتۆمبێل (بلوتوس)</span>
-                <div className={`kw-seg ${voiceOuts.length > 3 ? 'kw-seg-4' : ''}`}>{voiceOuts.map(([k, l]) => <button key={k} className={shownOut === k ? 'on' : ''} onClick={() => setVoiceOut(k)}>{l}</button>)}</div>
+                <div className={`kw-seg ${voiceOuts.length > 3 ? 'kw-seg-4' : ''}`}>{voiceOuts.map(([k, l]) => <button key={k} className={shownOut === k ? 'on' : ''} aria-pressed={shownOut === k} onClick={() => setVoiceOut(k)}>{l}</button>)}</div>
                 <small>{(voiceOuts.find(([k]) => k === shownOut) || voiceOuts[0])[2]}</small>
                 <button className="kw-voice-test" onClick={testVoice}><Volume2 size={17} /> تاقیکردنەوەی دەنگ</button>
               </div>
@@ -3559,9 +3621,9 @@ function App() {
 
       {ptr > 0 && <div className={`kw-ptr ${ptr >= 85 ? 'ready' : ''}`} style={{ transform: `translate(-50%, ${ptr}px) rotate(${ptr * 3}deg)` }}><RefreshCw size={22} /></div>}
 
-      {!addNoteSeen && !nav && sheet === 'home' && (
+      {!addNoteSeen && !nav && sheet === 'home' && mode !== 'blind' && ( // v91: not over the blind mode's big buttons
         <div className="kw-news-bg">
-          <div className="kw-news" role="dialog">
+          <div className="kw-news" role="dialog" aria-modal="true" tabIndex={-1} ref={dialogFocus}>
             <div className="kw-news-badge">📢 تکایە بیخوێنەرەوە</div>
             <h3>تەنها ئەوەی بە چاوی خۆت بینیوتە دایبنێ</h3>
             <p>هەرچییەک لە Kurd Nakhsha دایبنێیت، هەموو بەکارهێنەران دەیبینن و ئەپەکە لەسەر ڕێگا ئاگاداریان دەکاتەوە.</p>
@@ -3577,9 +3639,9 @@ function App() {
           </div>
         </div>
       )}
-      {addNoteSeen && newsSeen !== 'offline-1' && newsSeen !== 'v58' && !nav && sheet === 'home' && (!NATIVE || apkMine) && (
+      {addNoteSeen && newsSeen !== 'offline-1' && newsSeen !== 'v58' && !nav && sheet === 'home' && mode !== 'blind' && (!NATIVE || apkMine) && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('offline-1')}>
-          <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="kw-news" role="dialog" aria-modal="true" tabIndex={-1} ref={dialogFocus} onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
             <h3>ئێستا بێ ئینتەرنێتیش ڕێگات دەدۆزیتەوە</h3>
             <p>نەخشەی هەموو عێراق یەک جار دابەزێنە، ئیتر لە هەر شوێنێک بیت، تەنانەت بێ ئینتەرنێت و بێ هێڵ، Kurd Nakhsha لەگەڵتە:</p>
@@ -3601,9 +3663,9 @@ function App() {
           </div>
         </div>
       )}
-      {addNoteSeen && newsSeen === 'offline-1' && !nav && sheet === 'home' && (
+      {addNoteSeen && newsSeen === 'offline-1' && !nav && sheet === 'home' && mode !== 'blind' && (
         <div className="kw-news-bg" onClick={() => setNewsSeen('v58')}>
-          <div className="kw-news" role="dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="kw-news" role="dialog" aria-modal="true" tabIndex={-1} ref={dialogFocus} onClick={(e) => e.stopPropagation()}>
             <div className="kw-news-badge">✨ نوێ</div>
             <h3>Kurd Nakhsha نوێ بووەوە</h3>
             <ul>
@@ -3626,7 +3688,7 @@ function App() {
           <button className="kw-apkup-x" onClick={() => setApkSnooze(Date.now())} aria-label="داخستن"><X size={18} /></button>
         </div>
       )}
-      {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
+      {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t} {...(mode === 'blind' ? { 'aria-hidden': true } : { role: toast.kind === 'err' ? 'alert' : 'status', 'aria-live': toast.kind === 'err' ? 'assertive' : 'polite' })}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
     </div>
   );
 }
