@@ -57,7 +57,7 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '97'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '98'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 23; // v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -135,7 +135,8 @@ const VOICE_OUTS = [
   ['call', 'وەک تەلەفون', 'هەمیشە وەک پەیوەندی تەلەفون دەچێت بۆ ئۆتۆمبێل: ڕادیۆ یان گۆرانی بۆ ماوەی ڕێنماییەکە دەوەستێت.'],
   ['phone', 'لە مۆبایل', 'لە بڵندگۆی مۆبایلەکە خۆی دەوترێت، نەک لە ئۆتۆمبێل.'],
 ];
-const OLD_VOICE_OUT = (() => { try { return JSON.parse(localStorage.getItem('kw-voice-out') || 'null') === 'auto' ? 'call' : 'smart'; } catch { return 'smart'; } })();
+// v98: a fresh install starts with «لە مۆبایل»; whoever has the old key (before v74) keeps what v74 gave them
+const FIRST_VOICE_OUT = (() => { try { const old = localStorage.getItem('kw-voice-out'); return old === null ? 'phone' : JSON.parse(old) === 'auto' ? 'call' : 'smart'; } catch { return 'phone'; } })();
 
 /* ---------------- locations people send (WhatsApp, Google Maps, geo:, our own links) ---------------- */
 const SITE = 'https://kurdwaze-barzan.vercel.app';
@@ -801,7 +802,7 @@ function App() {
   const [recents, setRecents] = useStored('kw-recents', []);
   const [reports, setReports] = useStored('kw-reports-v2', []);
   // v60: three sound modes: 'voice' (words), 'chime' (only the bell), 'off'. Old 'kw-voice' false = off.
-  const [soundMode, setSoundMode] = useStored('kw-sound', (() => { try { return localStorage.getItem('kw-voice') === 'false' ? 'off' : 'voice'; } catch { return 'voice'; } })());
+  const [soundMode, setSoundMode] = useStored('kw-sound', (() => { try { return localStorage.getItem('kw-voice') === 'false' ? 'off' : 'both'; } catch { return 'both'; } })()); // v98: a fresh install starts with «قسە و زەنگ» ('both')
   const voiceOn = soundMode !== 'off';
   useEffect(() => { setChimeOnly(soundMode === 'chime'); setChimeAlways(soundMode === 'both'); }, [soundMode]);
   // v63: four choices: speech / speech and bell / bell only / silent
@@ -812,7 +813,7 @@ function App() {
   // v74: new setting (new key, so the stored old default 'nav' does not stay): 'smart' (default) = as music while
   // music plays from the phone, as a phone call when nothing plays (car on the radio); 'nav'; 'call'; 'phone'.
   // Whoever had picked «وەک تەلەفون» before keeps it.
-  const [voiceOut, setVoiceOut] = useStored('kw-voice-out2', OLD_VOICE_OUT);
+  const [voiceOut, setVoiceOut] = useStored('kw-voice-out2', FIRST_VOICE_OUT); // v98: 'phone' on a fresh install
   const [theme, setTheme] = useStored('kw-theme', 'auto');
   const [mode, setMode] = useStored('kw-mode', 'car');
   const [stats, setStats] = useState(null); // admin: user numbers
