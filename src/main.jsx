@@ -9,10 +9,10 @@ import {
   Star, Plus, Pencil, Gauge, Box, ArrowUp as MoveUp, Bell, MoreHorizontal, Satellite, Map as MapIcon, ChevronDown, ChevronUp,
   Accessibility, Compass, Repeat,
 } from 'lucide-react';
-import { haversine, bearing, cumulative, snapToLine, snapOnTrip, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
+import { haversine, bearing, cumulative, snapToLine, snapOnTrip, nearBetween, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
-import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist, straightHeading, camCloseDist, CAM_FAR, CAM_NEAR, CAM_ONCE } from './alertgeo.js';
+import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist, straightHeading, camCloseDist, CAM_FAR, CAM_NEAR, CAM_ONCE, BACK_BY, BACK_AGAIN } from './alertgeo.js';
 import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms, pickIndex, PICK_WORDS } from './voicefix.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
@@ -33,7 +33,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.23'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.24'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -59,10 +59,10 @@ import AppUpdateBar, { useAppUpdate } from './AppUpdate.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '103'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '105'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 25; // v102: build 25 (1.23): the app downloads its own updates and opens Android's install window (KnUpdate). v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 26; // v105: build 26 (1.24): with the screen locked and no route, a camera passed before is said again on the way back. v102: build 25 (1.23): the app downloads its own updates and opens Android's install window (KnUpdate). v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -1676,7 +1676,8 @@ function App() {
   const openApkPage = useCallback(() => { location.href = 'http://kurdwaze-barzan.vercel.app/get/Kurd-Nakhsha.apk'; }, []); // v103: starts the download in Chrome at once (vercel.json sends it to the newest release)
   // v102: app 1.23+: the update comes down inside the app, with a bar; older apps download it in Chrome
   const KnUpdate = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnUpdate') ? nativePlugin('KnUpdate') : null), []);
-  const appUpdate = useAppUpdate(KnUpdate, openApkPage);
+  const appUpdate = useAppUpdate(KnUpdate, openApkPage, () => !!navNow.current);
+  const updateNow = useRef(appUpdate); updateNow.current = appUpdate;
   const openApkDownload = () => { setApkSnooze(0); appUpdate.start(); };
   useEffect(() => {
     let stop = false;
@@ -1707,6 +1708,7 @@ function App() {
     document.addEventListener('keydown', touched, true);
     const go = () => { try { sessionStorage.setItem('kw-updated-to', newVer); } catch { /* blocked */ } location.reload(); };
     const t = setInterval(() => {
+      if (updateNow.current.busy()) return; // v105: not while the app's own update comes down or waits for Android's permission page
       if (document.hidden || (sheetRef.current === 'home' && Date.now() - lastTouch > 60000)) go();
     }, 5000);
     return () => { clearInterval(t); document.removeEventListener('pointerdown', touched, true); document.removeEventListener('keydown', touched, true); };
@@ -2431,7 +2433,7 @@ function App() {
   // v45: warn earlier at speed (≈16 s before, 300–700 m), only for things in front of the car,
   // never once they are passed, and drop a queued warning if the car passed before it could play
   const [nearAlert, setNearAlert] = useState(null);
-  const passTrack = useRef({}); // id -> { last, min, passed }
+  const passTrack = useRef({}); // id -> { last, min, passed, away }
   const carTrack = useRef([]); // v92: the last fixes { p, h, s }, to know how much the car is turning
   useEffect(() => {
     if (!pos) return;
@@ -2459,12 +2461,25 @@ function App() {
       if (d < tr.min) tr.min = d;
       // passed: we came close and are now moving away again
       if (!tr.passed && tr.min < 80 && d > tr.min + 30) tr.passed = true;
+      // v105: a report we passed stayed quiet until we were 1.2 km away from it, so turning back sooner (or setting off
+      // again from a house near a camera) said nothing. Now it counts again as soon as we come back towards it.
+      if (tr.passed) {
+        tr.away = Math.max(tr.away || 0, d);
+        if (d < tr.away - BACK_BY) {
+          if (tr.away > BACK_AGAIN) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; delete alerted.current[rep.id + 'n']; }
+          tr.passed = false; tr.min = d; tr.away = 0; tr.offs = [];
+        }
+      }
       if (tr.passed || !moving) continue;
+      let again = false;
       let ahead = null;
       if (onRoute) {
-        const rs = snapToLine(rep.pos, r.coords, r.cum, snap.index);
+        const tol = ROUTE_TOL(rep.type);
+        let rs = snapToLine(rep.pos, r.coords, r.cum, snap.index);
+        // v105: a road driven there and back passes the camera twice; the second time is farther on along the same line
+        if (rs.dist < tol && rs.along < snap.along) { const q = nearBetween(rep.pos, r.coords, r.cum, snap.along + 60, snap.along + 800); if (q && q.dist < tol) { rs = q; again = true; } }
         const a = rs.along - snap.along;
-        const tol = ROUTE_TOL(rep.type); // v92: a camera or bump 22 m or more from the route is on another road
+        // v92: a camera or bump 22 m or more from the route is on another road
         if (rs.dist < tol && a > 0) ahead = a;
         else if (rs.dist < tol && a < -15 && d < 200) tr.passed = true; // already behind us on the route
       } else {
@@ -2485,6 +2500,7 @@ function App() {
       if (first || (isCam && !nearSaid && ahead <= CAM_NEAR)) {
         alerted.current[rep.id] = 1;
         if (isCam && ahead <= (first ? CAM_ONCE : CAM_NEAR)) alerted.current[rep.id + 'n'] = 1;
+        if (again) { alerted.current[`${rep.id}~1`] = 1; if (alerted.current[rep.id + 'n']) alerted.current[`${rep.id}~1n`] = 1; } // the locked-screen plan's name for the second pass
         if (justAdded.current && Date.now() - justAdded.current.t < 120000 && haversine(justAdded.current.pos, rep.pos) < 30) continue;
         // several bumps in a row: one bell is enough
         if (rep.type === 'bump') { const quiet = Date.now() - lastBumpBell.current < 15000; lastBumpBell.current = Date.now(); if (quiet) continue; }
@@ -2515,6 +2531,13 @@ function App() {
     const withRoute = fresh || planSent.current.route !== tag;
     const ladder = usableDist(navLadder(r, speedNow.current));
     const hs = pageQuiet() ? hideSaid.current : null;
+    // v105: a new route while the screen is locked: what the phone itself said on the old one is not said again
+    if (hs && withRoute) {
+      const d = await withTimeout(Promise.resolve(KnNav.spoken()).catch(() => null), 1500);
+      if (navNow.current?.route !== r) return;
+      markSpoken(d?.ids, hs.s, hs.a);
+      markSpoken(d?.ids, spoken.current, alerted.current);
+    }
     const reps = r.blind ? reportsNow.current.filter((x) => BLIND_ALERTS.includes(x.type)) : reportsNow.current;
     const { prompts, hazards } = buildNavPlan(r, { cfg, ladder, distKey, maneuverKeys, said: hs ? hs.s : spoken.current, along: n.along || 0, reports: reps, alerted: hs ? hs.a : alerted.current, blind: r.blind ? cfg : null });
     const bellOnly = soundMode === 'chime';
@@ -2540,7 +2563,10 @@ function App() {
     }
     if (withRoute) {
       plan.coords = r.coords;
-      const keys = bellOnly ? [] : ['arrive', 'rerouting', 'speeding', ...(r.blind ? ['gps_weak', 'b_crossing', 'b_signals', 'junction', 'on_path'] : []), ...LIMIT_CLIPS.map((v) => `limit_${v}`), ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
+      const keys = bellOnly ? [] : ['arrive', 'rerouting', 'speeding', ...(r.blind ? ['gps_weak', 'b_crossing', 'b_signals', 'junction', 'on_path'] : []), ...LIMIT_CLIPS.map((v) => `limit_${v}`),
+        // v105: every distance and every warning, not only the ones of this moment: a trip starts slowly, and on a fast road
+        // "after 1 km" was missing on the phone, so "turn left" was said 1 km too early with no distance (the sounds go once per route)
+        ...CLIP_DIST.map(distKey), 'then', ...REPORTS.map((x) => `alert_${x.id}`), ...prompts.flatMap((p) => p.keys), ...hazards.flatMap((p) => p.keys)];
       plan.clips = await nativeClips(keys);
       if (navNow.current?.route !== r) return; // the route changed while the clips were read
     }
@@ -2657,9 +2683,10 @@ function App() {
         else if (k.endsWith('n') && ids.has(k.slice(0, -1))) said.push(`${k.slice(0, -1)}#n`);
       }
       const ja = justAdded.current;
-      if (ja && Date.now() - ja.t < 120000) for (const r of list) if (haversine(ja.pos, r.pos) < 30) said.push(String(r.id));
+      if (ja && Date.now() - ja.t < 120000) for (const r of list) if (haversine(ja.pos, r.pos) < 30) { said.push(String(r.id)); if (r.type === 'camera') said.push(`${r.id}#n`); } // v105: both warnings of a camera
       }
       plan.said = said;
+      if (hiding) plan.fresh = true; // v105 (app 1.24): this list replaces what the phone remembered from the last time it was locked
       // the sounds, once (again when the recorded voices or the sound mode change)
       const vs = voiceStats();
       const clipSig = `${soundMode}|${vs.ready}|${vs.total}`;
@@ -3176,7 +3203,7 @@ function App() {
   const [here, setHere] = useState('');
   const hereAt = useRef(null);
   useEffect(() => {
-    if (!pos || nav || !online) return;
+    if (!pos || nav || !online || document.visibilityState === 'hidden') return; // v105: nobody sees it with the screen locked
     const acc = gpsAcc.current, last = hereAt.current;
     if (!shouldAskHere(last, last ? haversine(last.pos, pos) : 0, acc, Date.now())) return;
     const ask = { pos, t: Date.now(), ok: false, exact: acc == null || acc <= HERE_EXACT, named: last?.named || null };
@@ -3184,7 +3211,8 @@ function App() {
     withTimeout(addressOf(pos), 12000).catch(() => null).then((a) => {
       if (hereAt.current !== ask) return; // a newer question is on its way
       const text = a ? hereText(a, acc) : '';
-      if (text) { ask.ok = true; ask.named = pos; setHere(text); }
+      ask.ok = !!a; // v105: an answer with no name (open country) also counts: it was asked again every 15 s, also standing still
+      if (text) { ask.named = pos; setHere(text); }
       else if (ask.named && haversine(ask.named, pos) > 500) { ask.named = null; setHere(''); } // no answer here: better the greeting than the wrong area
     });
   }, [pos, nav, online, clockTick]); // eslint-disable-line
@@ -3524,7 +3552,7 @@ function App() {
           </div>
           {active && (
             <div className="kw-nb-panel kw-rs-sum">
-              <div className="kw-nb-side"><small>کات</small><b>{fmtDuration(active.duration)}</b><em>گەیشتن {fmtClock(new Date(Date.now() + active.duration * 1000))}</em></div>
+              <div className="kw-nb-side"><small>کات</small><TripTime sec={active.duration} /><em>گەیشتن {fmtClock(new Date(Date.now() + active.duration * 1000))}</em></div>
               <button className="kw-nb-center kw-rs-go" onClick={() => startNav(false)} aria-label="ئێستا بڕۆ"><Navigation size={24} /><span>بڕۆ</span></button>
               <div className="kw-nb-side"><small>دووری</small><b>{fmtDist(active.distance)}</b><em>{routes.length > 1 ? `${routes.length} ڕێگا` : 'ڕێگای پێشنیارکراو'}</em></div>
             </div>
@@ -3585,7 +3613,7 @@ function App() {
         <div className="kw-navbar kw-nb">
           {/* v60: time · round button (whole route) · distance, like the new design; tools and the red stop below */}
           <div className="kw-nb-panel">
-            <button className="kw-nb-side" onClick={showOverview}><small>کات</small><b>{fmtDuration(navInfo.remainingSec)}</b><em>گەیشتن {fmtClock(navInfo.eta)}</em></button>
+            <button className="kw-nb-side" onClick={showOverview}><small>کات</small><TripTime sec={navInfo.remainingSec} /><em>گەیشتن {fmtClock(navInfo.eta)}</em></button>
             <button className="kw-nb-center" onClick={showOverview} aria-label="بینینی هەموو ڕێگاکە"><Route size={26} /></button>
             <button className="kw-nb-side" onClick={showOverview}><small>دووری</small><b>{fmtDist(navInfo.remaining)}</b><em dir="auto">{place?.name ? `بۆ ${place.name}` : 'ماوە'}</em></button>
           </div>
@@ -3883,6 +3911,18 @@ function App() {
       {!nav && (apkOld || appUpdate.st.state === 'downloading') && <AppUpdateBar up={{ ...appUpdate, start: openApkDownload }} onClose={() => setApkSnooze(Date.now())} />}
       {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t} {...(mode === 'blind' ? { 'aria-hidden': true } : { role: toast.kind === 'err' ? 'alert' : 'status', 'aria-live': toast.kind === 'err' ? 'assertive' : 'polite' })}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
     </div>
+  );
+}
+
+// v104: the trip's time in the bottom panel: big numbers with small units, so hours and minutes fit beside the round
+// button (it used to cover the minutes); if it is still too wide, the minutes go to a second line
+function TripTime({ sec }) {
+  const mins = Math.max(1, Math.round(sec / 60)), h = Math.floor(mins / 60), m = mins % 60;
+  return (
+    <b className={h ? 'kw-dur long' : 'kw-dur'}>
+      {h > 0 && <span>{h} <i>کاتژمێر</i></span>}{h > 0 && m > 0 && ' '}
+      {(m > 0 || !h) && <span>{m} <i>خولەک</i></span>}
+    </b>
   );
 }
 

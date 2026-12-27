@@ -21,15 +21,20 @@ const ERR = {
   install: 'پەنجەرەی دامەزراندن نەکرایەوە',
 };
 
-export function useAppUpdate(plugin, fallback) {
+// inTrip: () => is a trip running now
+export function useAppUpdate(plugin, fallback, inTrip = () => false) {
   const [st, setSt] = useState({ state: 'none' });
   const asked = useRef(false);   // the user pressed «نوێکردنەوە» now: the install window opens by itself at the end
   const waiting = useRef(false); // Android's «allow this app» page is open
+  const allowAt = useRef(0);
+  const trip = useRef(inTrip); trip.current = inTrip;
+  const stNow = useRef(st); stNow.current = st;
   const install = useCallback(async () => {
     asked.current = false;
     try {
       const r = await plugin.install();
       waiting.current = !!r?.needPermission;
+      if (waiting.current) allowAt.current = Date.now();
       setSt((s) => ({ ...s, state: 'ready', error: '', allow: !!r?.needPermission }));
     } catch (e) {
       waiting.current = false;
@@ -44,12 +49,14 @@ export function useAppUpdate(plugin, fallback) {
       if (dead || !s) return;
       setSt(s);
       // never over a trip or while the app is off screen: then the button waits
-      if (s.state === 'ready' && asked.current && document.visibilityState === 'visible') install();
+      // (v105: the trip was not looked at: Android's window came over the map while driving)
+      if (s.state !== 'ready' || !asked.current) return;
+      if (trip.current() || document.visibilityState !== 'visible') asked.current = false; else install();
     };
     try { Promise.resolve(plugin.addListener('progress', take)).then((x) => { h = x; if (dead) h?.remove?.(); }).catch(() => {}); } catch { /* ignore */ }
     Promise.resolve(plugin.status()).then((s) => { if (!dead && s) setSt((c) => (c.state === 'none' ? s : c)); }).catch(() => {});
     // back from Android's «allow this app» page: open the install window
-    const back = () => { if (document.visibilityState === 'visible' && waiting.current) { waiting.current = false; setTimeout(() => { if (!dead) install(); }, 400); } };
+    const back = () => { if (document.visibilityState === 'visible' && waiting.current) { waiting.current = false; setTimeout(() => { if (!dead && !trip.current()) install(); }, 400); } };
     document.addEventListener('visibilitychange', back);
     return () => { dead = true; h?.remove?.(); document.removeEventListener('visibilitychange', back); };
   }, [plugin, install]);
@@ -62,7 +69,9 @@ export function useAppUpdate(plugin, fallback) {
     try { await plugin.start({ url: await apkUrl() }); } catch { asked.current = false; setSt({ state: 'none' }); fallback(); }
   }, [plugin, fallback, st.state, install]);
   const stop = useCallback(() => { asked.current = false; setSt({ state: 'none' }); Promise.resolve(plugin?.stop()).catch(() => {}); }, [plugin]);
-  return { st, start, stop };
+  // v105: downloading, or Android's «allow this app» page was opened in the last 5 minutes: the page must not reload itself
+  const busy = useCallback(() => stNow.current.state === 'downloading' || (waiting.current && Date.now() - allowAt.current < 300000), []);
+  return { st, start, stop, busy };
 }
 
 export default function AppUpdateBar({ up, onClose }) {

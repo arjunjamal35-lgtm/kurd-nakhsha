@@ -42,6 +42,7 @@ public class KnUpdate extends Plugin {
     private final Object lock = new Object();
     private Thread worker;
     private volatile boolean stopFlag;
+    private String again; // v105: pressed again while the stopped download was still ending
     private volatile String state = "none", error = "";
     private volatile long done, total;
     private volatile int readyBuild;
@@ -104,20 +105,23 @@ public class KnUpdate extends Plugin {
         final String url = call.getString("url", "");
         if (!allowed(url)) { call.reject("bad url"); return; }
         synchronized (lock) {
-            if (worker == null) {
-                stopFlag = false;
-                state = "downloading"; error = ""; done = 0; total = 0; readyBuild = 0;
-                worker = new Thread(() -> run(url), "kn-update");
-                worker.start();
-            }
+            if (worker == null) begin(url);
+            else if (stopFlag) { again = url; state = "downloading"; error = ""; done = 0; total = 0; }
         }
         call.resolve(snapshot());
+    }
+
+    private void begin(String url) { // with the lock held
+        stopFlag = false; again = null;
+        state = "downloading"; error = ""; done = 0; total = 0; readyBuild = 0;
+        worker = new Thread(() -> run(url), "kn-update");
+        worker.start();
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
         synchronized (lock) {
-            stopFlag = true;
+            stopFlag = true; again = null;
             if (worker != null) worker.interrupt();
         }
         call.resolve();
@@ -157,8 +161,9 @@ public class KnUpdate extends Plugin {
             else if ("space".equals(e.getMessage())) err = "space";
         }
         synchronized (lock) {
-            state = end; error = err; readyBuild = build;
             worker = null;
+            if (again != null) { out.delete(); begin(again); }
+            else { state = end; error = err; readyBuild = build; }
         }
         progress();
     }

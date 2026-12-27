@@ -66,7 +66,7 @@ export function snapOnTrip(p, coords, cum, hint = 0, along = 0) {
   return o && o.dist <= s.dist + 12 ? { ...o, dist: s.dist } : s;
 }
 // the closest place on the line between two distances along it, or null
-function nearBetween(p, coords, cum, from, to) {
+export function nearBetween(p, coords, cum, from, to) {
   let lo = 0, hi = coords.length - 2; // the piece that holds `from`
   while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid + 1] >= from) hi = mid; else lo = mid + 1; }
   let best = null;

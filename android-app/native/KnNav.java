@@ -67,7 +67,7 @@ public class KnNav extends Plugin {
 
     // v73: free driving: the reports around the car, how close each one is, and the roads with a speed limit
     static final class Spot { String id; double lat, lon; String[] keys; String text, chime; int limit; boolean bump; }
-    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedNear, alertedSpeed; double[] offs = new double[4]; int nOffs; }
+    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE, away; boolean passed, alerted, alertedNear, alertedSpeed; double[] offs = new double[4]; int nOffs; }
     static final class Way { double[] la, lo; int fwd, bwd, lim; double s, n, w, e; }
     private boolean watchOn;
     private String watchVoice = "auto";
@@ -392,6 +392,7 @@ public class KnNav extends Plugin {
             spots.clear(); spots.addAll(list);
             tracks.keySet().retainAll(ids);
         }
+        if (p.optBoolean("fresh", false)) tracks.clear(); // v105: locked again: the page's list below is what counts now
         JSONArray sd = p.optJSONArray("said");
         for (int i = 0; sd != null && i < sd.length(); i++) {
             String id = sd.getString(i);
@@ -588,6 +589,7 @@ public class KnNav extends Plugin {
         int n = pN - 1, i = n - 1;
         while (i >= 0 && pS[n] - pS[i] < 150) i--;
         if (i < 0 || pS[n] - pS[i] > 320) return Double.NaN;
+        if (dist(pLa[i], pLo[i], pLa[n], pLo[n]) < 120) return Double.NaN; // v105: GPS wobble while standing still is not a driven road
         double h = bearing(pLa[i], pLo[i], pLa[n], pLo[n]);
         double kx = 111320.0 * Math.cos(Math.toRadians(pLa[i])), sin = Math.sin(Math.toRadians(h)), cos = Math.cos(Math.toRadians(h));
         for (int j = i + 1; j < n; j++) {
@@ -633,6 +635,13 @@ public class KnNav extends Plugin {
             tr.last = d;
             if (d < tr.min) tr.min = d;
             if (!tr.passed && tr.min < 80 && d > tr.min + 30) tr.passed = true; // came close, now moving away
+            if (tr.passed) { // v105: coming back towards it: it counts again (as the page does, BACK_BY and BACK_AGAIN)
+                tr.away = Math.max(tr.away, d);
+                if (d < tr.away - 40) {
+                    if (tr.away > 250) { tr.alerted = tr.alertedNear = tr.alertedSpeed = false; }
+                    tr.passed = false; tr.min = d; tr.away = 0; tr.nOffs = 0;
+                }
+            }
             if (tr.passed || !moving) continue;
             boolean roadPoint = s.bump || "camera".equals(s.chime);
             double b = bearing(la, lo, s.lat, s.lon);

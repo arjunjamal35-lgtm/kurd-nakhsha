@@ -2,7 +2,7 @@
 // When the screen is locked, Android may pause the map page; KnNav then speaks these prompts itself from
 // the phone's GPS. The rules are the same as the page's own (main.jsx, "progress, voice, off-route, arrival").
 import { CAM_FAR, CAM_NEAR, CAM_ONCE } from './alertgeo.js';
-import { snapToLine, pointAlong, bearing } from './geo.js';
+import { snapToLine, pointAlong, bearing, nearBetween } from './geo.js';
 
 // the place of the turn, as the page keys what it has already said
 // v97: and the side it is reached from. After a missed turn and a U-turn the same junction comes again from the other side
@@ -76,21 +76,22 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
   // from all of Iraq against a long route froze the page for a moment every 10 seconds.
   const near = routeCells(route);
   for (const rep of reports) {
-    const cam = !!rep && rep.type === 'camera';
-    if (!rep || !rep.pos || alerted[cam ? `${rep.id}n` : rep.id]) continue;
-    if (!near.has(cellOf(rep.pos[0], rep.pos[1]))) continue;
-    const rs = snapToLine(rep.pos, route.coords, route.cum, 0);
-    if (rs.dist >= (rep.type === 'camera' || rep.type === 'bump' ? 22 : 35) || rs.along <= along) continue; // v92: a camera or bump 22 m from the route is on another road
-    const id = 'h:' + rep.id;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    if (cam) { // v100: 500 m before (a prompt, so also the installed app 1.21 says it there), and again 200 m before (1.21: 300 m)
-      const limit = rep.limit > 0 ? { limit: rep.limit } : {};
-      if (!alerted[rep.id] && rs.along - CAM_ONCE >= along) prompts.push({ id, at: Math.max(0, rs.along - CAM_FAR), until: Math.min(CAM_FAR, rs.along) - CAM_ONCE, keys: ['alert_camera'], chime: 'camera', ...limit });
-      hazards.push({ id: `${id}n`, at: rs.along, lead: CAM_NEAR, keys: ['alert_camera'], chime: 'camera', type: 'camera', ...limit });
-      continue;
-    }
-    hazards.push({ id, at: rs.along, keys: [`alert_${rep.type}`], chime: CHIME_OF(rep.type), type: rep.type, ...(rep.type === 'camera' && rep.limit > 0 ? { limit: rep.limit } : {}) });
+    if (!rep || !rep.pos || !near.has(cellOf(rep.pos[0], rep.pos[1]))) continue;
+    const cam = rep.type === 'camera';
+    passesOf(route, rep).forEach((at, k) => {
+      const rid = k ? `${rep.id}~${k}` : String(rep.id); // ~1: the second time the route passes it (there and back)
+      if (at <= along || alerted[cam ? `${rid}n` : rid]) return;
+      const id = 'h:' + rid;
+      if (seen.has(id)) return;
+      seen.add(id);
+      if (cam) { // v100: 500 m before (a prompt, so also the installed app 1.21 says it there), and again 200 m before (1.21: 300 m)
+        const limit = rep.limit > 0 ? { limit: rep.limit } : {};
+        if (!alerted[rid] && at - CAM_ONCE >= along) prompts.push({ id, at: Math.max(0, at - CAM_FAR), until: Math.min(CAM_FAR, at) - CAM_ONCE, keys: ['alert_camera'], chime: 'camera', ...limit });
+        hazards.push({ id: `${id}n`, at, lead: CAM_NEAR, keys: ['alert_camera'], chime: 'camera', type: 'camera', ...limit });
+        return;
+      }
+      hazards.push({ id, at, keys: [`alert_${rep.type}`], chime: CHIME_OF(rep.type), type: rep.type });
+    });
   }
   hazards.sort((a, b) => a.at - b.at);
   // several bumps in a row: one bell is enough (as the page does)
@@ -101,6 +102,30 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
     out.push(h);
   }
   return { prompts, hazards: out };
+}
+
+// v105: how far along the route a report is, every time the route passes it (a road driven there and back passes a camera
+// twice, and the second time was left out). Worked out once for each route and report: the list is asked every 10 s.
+const passCache = new WeakMap();
+function passesOf(route, rep) {
+  let m = passCache.get(route);
+  if (!m) { m = new Map(); passCache.set(route, m); }
+  const key = `${rep.type}|${rep.pos[0]},${rep.pos[1]}`;
+  let out = m.get(key);
+  if (out) return out;
+  const tol = rep.type === 'camera' || rep.type === 'bump' ? 22 : 35; // v92: a camera or bump 22 m from the route is on another road
+  const { coords, cum } = route, total = cum[cum.length - 1];
+  const rs = snapToLine(rep.pos, coords, cum, 0);
+  out = [];
+  if (rs.dist < tol) {
+    out.push(rs.along);
+    const ok = (q) => { if (q && q.dist < tol) out.push(q.along); };
+    if (rs.along > 60) ok(nearBetween(rep.pos, coords, cum, 0, rs.along - 60));
+    if (rs.along < total - 60) ok(nearBetween(rep.pos, coords, cum, rs.along + 60, total));
+    out = out.sort((x, y) => x - y).slice(0, 2);
+  }
+  m.set(key, out);
+  return out;
 }
 
 const CELL = 0.01; // about 1.1 km
