@@ -1,6 +1,7 @@
 // v54: everything said on a trip, worked out ahead of time, for the Android side of the app (KnNav).
 // When the screen is locked, Android may pause the map page; KnNav then speaks these prompts itself from
 // the phone's GPS. The rules are the same as the page's own (main.jsx, "progress, voice, off-route, arrival").
+import { CAM_FAR, CAM_NEAR, CAM_ONCE } from './alertgeo.js';
 import { snapToLine, pointAlong, bearing } from './geo.js';
 
 // the place of the turn, as the page keys what it has already said
@@ -75,13 +76,20 @@ export function buildNavPlan(route, { cfg, ladder, distKey, maneuverKeys, said =
   // from all of Iraq against a long route froze the page for a moment every 10 seconds.
   const near = routeCells(route);
   for (const rep of reports) {
-    if (!rep || !rep.pos || alerted[rep.id]) continue;
+    const cam = !!rep && rep.type === 'camera';
+    if (!rep || !rep.pos || alerted[cam ? `${rep.id}n` : rep.id]) continue;
     if (!near.has(cellOf(rep.pos[0], rep.pos[1]))) continue;
     const rs = snapToLine(rep.pos, route.coords, route.cum, 0);
     if (rs.dist >= (rep.type === 'camera' || rep.type === 'bump' ? 22 : 35) || rs.along <= along) continue; // v92: a camera or bump 22 m from the route is on another road
     const id = 'h:' + rep.id;
     if (seen.has(id)) continue;
     seen.add(id);
+    if (cam) { // v100: 500 m before (a prompt, so also the installed app 1.21 says it there), and again 200 m before (1.21: 300 m)
+      const limit = rep.limit > 0 ? { limit: rep.limit } : {};
+      if (!alerted[rep.id] && rs.along - CAM_ONCE >= along) prompts.push({ id, at: Math.max(0, rs.along - CAM_FAR), until: Math.min(CAM_FAR, rs.along) - CAM_ONCE, keys: ['alert_camera'], chime: 'camera', ...limit });
+      hazards.push({ id: `${id}n`, at: rs.along, lead: CAM_NEAR, keys: ['alert_camera'], chime: 'camera', type: 'camera', ...limit });
+      continue;
+    }
     hazards.push({ id, at: rs.along, keys: [`alert_${rep.type}`], chime: CHIME_OF(rep.type), type: rep.type, ...(rep.type === 'camera' && rep.limit > 0 ? { limit: rep.limit } : {}) });
   }
   hazards.sort((a, b) => a.at - b.at);

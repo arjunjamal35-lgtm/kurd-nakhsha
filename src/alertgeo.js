@@ -40,6 +40,27 @@ export function aheadOnRoad({ d, sdiff, last, kmh, type, k = 0 }, tr = null) {
 // how far ahead a camera or bump is announced without a route: about 10 s before it, at least 150 m (the old 16 s and
 // 300 m reached side streets often: farther away a small GPS error moves the camera many metres to the side)
 export const roadPointDist = (kmh) => Math.max(150, Math.min(600, (kmh / 3.6) * 10));
+// v100: a speed camera is said twice: 500 m before it, and again 200 m before it. When it is first noticed closer than
+// CAM_ONCE, one warning is enough (two would follow each other at once).
+export const CAM_FAR = 500, CAM_NEAR = 200, CAM_ONCE = 280;
+// Without a route, farther away than the old distance a small error in the heading moves the camera many metres to the
+// side, so there the heading comes from a longer piece of the car's path (150 m), and only when that piece is straight.
+// On a bend it is null: the camera is then said when it is nearer.
+export function straightHeading(track) {
+  if (!track || track.length < 4) return null;
+  const n = track.length - 1, now = track[n];
+  let i = n - 1;
+  while (i >= 0 && now.s - track[i].s < 150) i--;
+  if (i < 0 || now.s - track[i].s > 320) return null;
+  const from = track[i].p, h = brg(from, now.p);
+  const kx = 111320 * Math.cos(from[0] * RAD), ky = 110540, sin = Math.sin(h * RAD), cos = Math.cos(h * RAD);
+  for (let j = i + 1; j < n; j++) {
+    const x = (track[j].p[1] - from[1]) * kx, y = (track[j].p[0] - from[0]) * ky;
+    if (Math.abs(x * cos - y * sin) > 7) return null;
+  }
+  return h;
+}
+export const camCloseDist = (kmh) => Math.max(CAM_NEAR, roadPointDist(kmh));
 // a camera or bump this far from the route line belongs to another road (side street, parallel road)
 export const ROUTE_TOL = (type) => (ROAD_POINT.has(type) ? 22 : 35);
 

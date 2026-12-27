@@ -12,7 +12,7 @@ import {
 import { haversine, bearing, cumulative, snapToLine, snapOnTrip, pointAlong, fmtDist, fmtDuration, fmtClock } from './geo.js';
 import { instruction, iconKey, streetName } from './maneuver.js';
 import { createMap } from './map.js';
-import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist } from './alertgeo.js';
+import { aheadOnRoad, ROUTE_TOL, ROAD_POINT, pathState, roadPointDist, straightHeading, camCloseDist, CAM_FAR, CAM_NEAR, CAM_ONCE } from './alertgeo.js';
 import { cleanHeard, closeNames, latinToSorani, isLatinOnly, PLACE_TERMS, userTerms, pickIndex, PICK_WORDS } from './voicefix.js';
 import { offlineReady, offlineSearch, offlinePlacesReady, offlineRoute, offlineRoadsReady, offlineSupported, offlineStatus } from './offline.js';
 // v52: the offline-map menu row is only loaded inside the Android app
@@ -25,6 +25,7 @@ function OfflineMapMissing() { return <p className="kw-hint">بەشی نەخشە
 import { VEHICLES, vehicleSvg } from './vehicles.js';
 import { initShared, watchReports, addReport, voteReport, alreadyVoted, REPORT_SUBS, startTrip, updateTrip, watchTrip, onAdmin, adminSignIn, adminSignOut, adminEmail, deleteReport, removeHazard, watchRemoved, hazardKey, watchEdits, setCameraLimit, pingDevice, userStats, isMine, removeMine, removeQueued } from './shared.js';
 import { say, stopVoice, loadVoice, primeAudio, maneuverKeys, voiceStats, hasClip, setVoiceRoute, nativeShape, nativeClips, nativeVoice, voiceDevice, setChimeOnly, setChimeAlways , lastSpokeAt, setKurdishVoice, hushVoice, cancelSpeech, TEXT } from './voice.js';
+import { areaOf, cityOf, hereText, shouldAskHere, HERE_EXACT } from './here.js';
 import { buildNavPlan, markSpoken, routeLimits, stepKey } from './navplan.js';
 import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VIB, VIB_HELP, vibFor, buzz, canVibrate, routeJunctions, setNativeVibrate, resetBuzz, isIOS, tone, watchSilence } from './blind.js';
 
@@ -32,7 +33,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.21'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.22'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -57,10 +58,10 @@ import VoiceStudio from './VoiceStudio.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '98'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '100'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 23; // v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 24; // v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -326,22 +327,34 @@ function rankPlaces(all, q, lat, lon) {
     .sort((a, b) => b._s - a._s).slice(0, 15);
 }
 
+// v99: the area of the point itself (null when there is no answer). zoom=14 asks for the quarter; with a street (zoom 17/18)
+// the answer carries the quarter of the middle of that street, which for a long street can be another quarter.
+async function addressOf(p) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=ckb,ar,en&lat=${p[0]}&lon=${p[1]}`);
+    if (!r.ok) return null;
+    return (await r.json()).address || null;
+  } catch { return null; }
+}
+
 async function reverseGeocode(pos) {
   try {
+    const own = withTimeout(addressOf(pos), 5000); // v99: the quarter of the point, not of the street
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=ckb,ar,en&lat=${pos[0]}&lon=${pos[1]}`);
     const d = await r.json();
     const a = d.address || {};
-    return { name: d.name || a.road || a.neighbourhood || a.suburb || 'شوێنی دیاریکراو', address: [a.road, a.suburb || a.neighbourhood, a.city || a.town || a.village, a.state].filter(Boolean).join('، ') };
+    return { name: d.name || a.road || a.neighbourhood || a.suburb || 'شوێنی دیاریکراو', address: [a.road, areaOf((await own) || {}) || areaOf(a), cityOf(a), a.state].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join('، ') };
   } catch { return { name: 'شوێنی دیاریکراو', address: `${pos[0].toFixed(5)}, ${pos[1].toFixed(5)}` }; }
 }
 
 // v82: «لە کوێم؟» (where am I) in the blind mode: the street and the area of a point
 async function reverseGeocodeFull(p) {
   try {
+    const own = withTimeout(addressOf(p), 5000); // v99
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=ckb,ar,en&lat=${p[0]}&lon=${p[1]}`);
     const d = await r.json();
     const a = d.address || {};
-    return { road: a.road || a.pedestrian || a.footway || a.path || '', area: a.neighbourhood || a.quarter || a.suburb || a.city_district || a.village || a.town || a.city || '' };
+    return { road: a.road || a.pedestrian || a.footway || a.path || '', area: areaOf((await own) || {}) || areaOf(a) || cityOf(a) };
   } catch { return null; }
 }
 // …and the nearest place with a name around it (a shop, a mosque, a school…), within 120 m
@@ -2373,7 +2386,7 @@ function App() {
     if (twin) {
       if (twin.source === 'cloud' && !alreadyVoted(twin.fid)) voteReport(twin.fid, 'up', PERMANENT.includes(type) ? 0 : (REPORT_TTL[type] || 6) * 3600e3, twin.expiresAt).catch(() => {});
       else if (twin.source !== 'cloud' && !twin.shipped && twin.source !== 'osm') setReports((rs) => rs.map((r) => (r.id === twin.id ? { ...r, up: (r.up || 0) + 1, t: PERMANENT.includes(r.type) ? r.t : Date.now() } : r)));
-      alerted.current[twin.id] = 1;
+      alerted.current[twin.id] = 1; alerted.current[`${twin.id}n`] = 1;
       setReportType(null); setSheet(nav ? 'nav' : 'home');
       flash(`${reportById[type].label} پێشتر دانراوە — دەنگەکەت زیاد کرا`);
       return;
@@ -2384,7 +2397,7 @@ function App() {
         .then((r) => { if (r?.queued) flash(`${reportById[type].label} دانرا — ئینتەرنێت نییە، کاتێک گەڕایەوە بۆ هەمووان دەنێردرێت`, 'warn'); })
         .catch(() => { setReports((rs) => [item, ...rs]); flash('نەنێردرا بۆ هەمووان — تەنها لەسەر ئەم مۆبایلە پاشەکەوت کرا', 'warn'); });
     } else setReports((rs) => [item, ...rs]);
-    alerted.current[item.id] = 1; // don't alarm for the thing you just added
+    alerted.current[item.id] = 1; alerted.current[`${item.id}n`] = 1; // don't alarm for the thing you just added
     justAdded.current = { pos: where, t: Date.now() };
     setReportType(null); setSheet(nav ? 'nav' : 'home');
     flash(`${reportById[type].label} دانرا — سوپاس!`);
@@ -2423,6 +2436,7 @@ function App() {
     if (step > 300) T.splice(0, T.length - 1); // a jump (tunnel, GPS back): start again
     const ps = speed >= 8 ? pathState(T) : null; // the car's own path: steadier heading, and how sharp the bend is
     const carH = ps ? ps.h : heading, k = ps ? ps.k : 0;
+    const farH = speed >= 8 ? straightHeading(T) : null; // v100: for cameras 200 to 500 m away without a route
     const moving = !!nav || demo || speed >= 8;
     const alertDist = Math.max(ALERT_RADIUS, Math.min(700, (speed / 3.6) * 16));
     const r = nav?.route;
@@ -2433,7 +2447,7 @@ function App() {
     for (const rep of liveReports) {
       if (blindTrip && !BLIND_ALERTS.includes(rep.type)) continue; // v82: on foot, only what is in a walker's way
       const d = haversine(pos, rep.pos);
-      if (d > 1200) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; delete passTrack.current[rep.id]; continue; }
+      if (d > 1200) { delete alerted.current[rep.id]; delete alerted.current[rep.id + 's']; delete alerted.current[rep.id + 'n']; delete passTrack.current[rep.id]; continue; }
       const tr = passTrack.current[rep.id] || (passTrack.current[rep.id] = { last: null, min: d, passed: false });
       const last = tr.last;
       tr.last = d;
@@ -2449,17 +2463,23 @@ function App() {
         if (rs.dist < tol && a > 0) ahead = a;
         else if (rs.dist < tol && a < -15 && d < 200) tr.passed = true; // already behind us on the route
       } else {
-        const sdiff = ((bearing(pos, rep.pos) - (ROAD_POINT.has(rep.type) ? carH : heading) + 540) % 360) - 180;
+        const far = rep.type === 'camera' && d > camCloseDist(speed) && d <= CAM_FAR; // v100
+        const sdiff = ((bearing(pos, rep.pos) - (far && farH != null ? farH : ROAD_POINT.has(rep.type) ? carH : heading) + 540) % 360) - 180;
         const diff = Math.abs(sdiff);
         if (diff > 110 && d < 150 && speed >= 15) tr.passed = true; // it is behind the car
         // v92: a camera or bump must be on the road the car is on (see alertgeo.js), over the last few fixes
-        else if (aheadOnRoad({ d, sdiff, last, kmh: speed, type: rep.type, k }, tr)) ahead = d;
+        else if (far && farH == null) tr.offs = [];
+        else if (aheadOnRoad({ d, sdiff, last, kmh: speed, type: rep.type, k: far ? 0 : k }, tr)) ahead = d;
       }
-      if (ahead == null || ahead > (!onRoute && ROAD_POINT.has(rep.type) ? roadPointDist(speed) : alertDist)) continue;
+      if (ahead == null || ahead > (rep.type === 'camera' ? CAM_FAR : !onRoute && ROAD_POINT.has(rep.type) ? roadPointDist(speed) : alertDist)) continue;
       if (!closest || ahead < closest.dist) closest = { rep, dist: ahead };
       const stillAhead = () => !passTrack.current[rep.id]?.passed;
-      if (!alerted.current[rep.id]) {
+      // v100: a camera is said 500 m before it and again 200 m before it (once when it is first noticed closer than 280 m)
+      const isCam = rep.type === 'camera', nearSaid = !!alerted.current[rep.id + 'n'];
+      const first = !alerted.current[rep.id] && !(isCam && nearSaid);
+      if (first || (isCam && !nearSaid && ahead <= CAM_NEAR)) {
         alerted.current[rep.id] = 1;
+        if (isCam && ahead <= (first ? CAM_ONCE : CAM_NEAR)) alerted.current[rep.id + 'n'] = 1;
         if (justAdded.current && Date.now() - justAdded.current.t < 120000 && haversine(justAdded.current.pos, rep.pos) < 30) continue;
         // several bumps in a row: one bell is enough
         if (rep.type === 'bump') { const quiet = Date.now() - lastBumpBell.current < 15000; lastBumpBell.current = Date.now(); if (quiet) continue; }
@@ -2629,6 +2649,7 @@ function App() {
       for (const k of Object.keys(alerted.current)) {
         if (ids.has(k)) said.push(k);
         else if (k.endsWith('s') && ids.has(k.slice(0, -1))) said.push(`${k.slice(0, -1)}#s`);
+        else if (k.endsWith('n') && ids.has(k.slice(0, -1))) said.push(`${k.slice(0, -1)}#n`);
       }
       const ja = justAdded.current;
       if (ja && Date.now() - ja.t < 120000) for (const r of list) if (haversine(ja.pos, r.pos) < 30) said.push(String(r.id));
@@ -3144,19 +3165,24 @@ function App() {
     return { hello, day, n: week.length, km, mins, avg };
   }, [trips, clockTick]); // eslint-disable-line
   const goFav = (f) => planRoute({ id: f.id, name: f.name, address: f.address, pos: f.pos });
-  // v60: the name of the area you are in, for the bar at the top of the home screen (looked up again after ~1 km)
+  // v60: the name of the area you are in, for the bar at the top of the home screen
+  // v99: looked up again after 150 m (it was 1 km, so the name of the last quarter stayed on the screen in the next one),
+  // and after a rough first GPS fix as soon as an exact one is here; a street's name is never shown as the area
   const [here, setHere] = useState('');
   const hereAt = useRef(null);
   useEffect(() => {
     if (!pos || nav || !online) return;
-    if (hereAt.current && haversine(hereAt.current, pos) < 1000) return;
-    hereAt.current = pos;
-    reverseGeocode(pos).then((i) => {
-      const parts = (i.address || '').split('، ').filter(Boolean);
-      if (parts.length < 2) return; // nothing found: keep the greeting
-      setHere(parts.slice(Math.max(0, parts.length - 3), parts.length - 1).join('، '));
+    const acc = gpsAcc.current, last = hereAt.current;
+    if (!shouldAskHere(last, last ? haversine(last.pos, pos) : 0, acc, Date.now())) return;
+    const ask = { pos, t: Date.now(), ok: false, exact: acc == null || acc <= HERE_EXACT, named: last?.named || null };
+    hereAt.current = ask;
+    withTimeout(addressOf(pos), 12000).catch(() => null).then((a) => {
+      if (hereAt.current !== ask) return; // a newer question is on its way
+      const text = a ? hereText(a, acc) : '';
+      if (text) { ask.ok = true; ask.named = pos; setHere(text); }
+      else if (ask.named && haversine(ask.named, pos) > 500) { ask.named = null; setHere(''); } // no answer here: better the greeting than the wrong area
     });
-  }, [pos, nav, online]);
+  }, [pos, nav, online, clockTick]); // eslint-disable-line
 
   /* ---------------- render ---------------- */
   const active = routes[routeIdx];

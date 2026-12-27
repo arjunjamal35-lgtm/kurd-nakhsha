@@ -57,6 +57,7 @@ public class KnNav extends Plugin {
         String id; double at; String[] keys; String text; String chime;
         boolean hazard; double until; // hazard: spoken when it is between 0 and the lead distance ahead
         String[] covers = new String[0]; // prompts this one already says ("…then turn left"): dropped when it is said
+        double lead; // v100: a hazard's own distance (a camera's second warning: 200 m); 0 = by speed
         int limit; // v66: a camera's speed limit (0 = none): "you are too fast" is added when the car is over it
         boolean speed; // v66: a speed-limit prompt (not one of the page's own ids)
         boolean free;  // v73: from free driving (watch), uses its own clips and voice route
@@ -66,7 +67,7 @@ public class KnNav extends Plugin {
 
     // v73: free driving: the reports around the car, how close each one is, and the roads with a speed limit
     static final class Spot { String id; double lat, lon; String[] keys; String text, chime; int limit; boolean bump; }
-    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedSpeed; double[] offs = new double[4]; int nOffs; }
+    static final class Track { double last = Double.NaN, min = Double.MAX_VALUE; boolean passed, alerted, alertedNear, alertedSpeed; double[] offs = new double[4]; int nOffs; }
     static final class Way { double[] la, lo; int fwd, bwd, lim; double s, n, w, e; }
     private boolean watchOn;
     private String watchVoice = "auto";
@@ -395,10 +396,11 @@ public class KnNav extends Plugin {
         for (int i = 0; sd != null && i < sd.length(); i++) {
             String id = sd.getString(i);
             boolean sp = id.endsWith("#s");
-            if (sp) id = id.substring(0, id.length() - 2);
+            boolean nr = id.endsWith("#n"); // v100: a camera's second warning
+            if (sp || nr) id = id.substring(0, id.length() - 2);
             Track t = tracks.get(id);
             if (t == null) { t = new Track(); tracks.put(id, t); }
-            if (sp) t.alertedSpeed = true; else t.alerted = true;
+            if (sp) t.alertedSpeed = true; else if (nr) t.alertedNear = true; else t.alerted = true;
         }
         if (p.has("ways")) {
             JSONArray wa = p.getJSONArray("ways");
@@ -467,6 +469,7 @@ public class KnNav extends Plugin {
         x.hazard = hazard;
         x.until = o.optDouble("until", hazard ? 0 : 60);
         x.limit = o.optInt("limit", 0);
+        x.lead = o.optDouble("lead", 0);
         x.vib = longs(o.optJSONArray("vib"));
         JSONArray cv = o.optJSONArray("covers");
         x.covers = new String[cv == null ? 0 : cv.length()];
@@ -579,6 +582,22 @@ public class KnNav extends Plugin {
         return new double[] { (b2 + dh / 2 + 360) % 360, Math.abs(dh) < 10 ? 0 : Math.toRadians(dh) / len };
     }
 
+    /** v100: the same as straightHeading in alertgeo.js: the heading of the last 150 m when they are straight, or NaN. */
+    double straightHeading() {
+        if (pN < 4) return Double.NaN;
+        int n = pN - 1, i = n - 1;
+        while (i >= 0 && pS[n] - pS[i] < 150) i--;
+        if (i < 0 || pS[n] - pS[i] > 320) return Double.NaN;
+        double h = bearing(pLa[i], pLo[i], pLa[n], pLo[n]);
+        double kx = 111320.0 * Math.cos(Math.toRadians(pLa[i])), sin = Math.sin(Math.toRadians(h)), cos = Math.cos(Math.toRadians(h));
+        for (int j = i + 1; j < n; j++) {
+            double x = (pLo[j] - pLo[i]) * kx, y = (pLa[j] - pLa[i]) * 110540.0;
+            if (Math.abs(x * cos - y * sin) > 7) return Double.NaN;
+        }
+        return h;
+    }
+    static final double CAM_FAR = 500, CAM_NEAR = 200, CAM_ONCE = 280; // v100: as in alertgeo.js
+
     List<Prompt> freeStep(double la, double lo, double speed, double gpsBearing, long now) {
         List<Prompt> due = new ArrayList<>();
         // speed: from the GPS, or worked out from the last fixes (some phones never give it)
@@ -601,6 +620,7 @@ public class KnNav extends Plugin {
         pathAdd(la, lo);
         double[] ps = moving ? pathState() : null;
         double carH = ps != null ? ps[0] : hd, k = ps != null ? ps[1] : 0;
+        double farH = moving ? straightHeading() : Double.NaN; // v100
         double kx = Math.cos(Math.toRadians(la)) * 111320.0;
         for (Spot s : spots) {
             // quick box first: nothing farther than about 1.3 km is looked at closely
@@ -617,15 +637,21 @@ public class KnNav extends Plugin {
             boolean roadPoint = s.bump || "camera".equals(s.chime);
             double b = bearing(la, lo, s.lat, s.lon);
             double diff = Math.abs(((b - hd + 540) % 360) - 180);
-            double sdiff = ((b - (roadPoint ? carH : hd) + 540) % 360) - 180;
+            boolean cam = !s.bump && roadPoint;
+            boolean far = cam && d > Math.max(CAM_NEAR, pointDist) && d <= CAM_FAR; // v100
+            double sdiff = ((b - (far && !Double.isNaN(farH) ? farH : roadPoint ? carH : hd) + 540) % 360) - 180;
             double ahead = -1;
             if (diff > 110 && d < 150 && kmh >= 15) tr.passed = true; // it is behind the car
             // v92: a camera or bump must be on the road the car is on, over the last few fixes (as the page, alertgeo.js)
-            else if (aheadOnRoad(d, roadPoint ? sdiff : diff, last, kmh, roadPoint, s.bump, k, tr)) ahead = d;
-            if (ahead < 0 || ahead > (roadPoint ? pointDist : alertDist)) continue;
-            if (!tr.alerted) {
+            else if (far && Double.isNaN(farH)) tr.nOffs = 0;
+            else if (aheadOnRoad(d, roadPoint ? sdiff : diff, last, kmh, roadPoint, s.bump, far ? 0 : k, tr)) ahead = d;
+            if (ahead < 0 || ahead > (cam ? CAM_FAR : roadPoint ? pointDist : alertDist)) continue;
+            // v100: a camera is said 500 m before it and again 200 m before it (once when first noticed closer than 280 m)
+            boolean first = !tr.alerted && !(cam && tr.alertedNear);
+            if (first || (cam && !tr.alertedNear && ahead <= CAM_NEAR)) {
                 tr.alerted = true;
-                said.add("h:" + s.id);
+                if (first) said.add("h:" + s.id);
+                if (cam && ahead <= (first ? CAM_ONCE : CAM_NEAR)) { tr.alertedNear = true; said.add("h:" + s.id + "n"); }
                 boolean quiet = false;
                 if (s.bump) { quiet = now - lastBumpAt < 15000; lastBumpAt = now; } // several bumps in a row: one bell
                 if (!quiet) {
@@ -798,7 +824,7 @@ public class KnNav extends Plugin {
             if (p.hazard) {
                 double ahead = p.at - along;
                 if (ahead < -15) { gone.add(p); continue; }
-                if (ahead >= 0 && ahead <= lead) { due.add(p); gone.add(p); }
+                if (ahead >= 0 && ahead <= (p.lead > 0 ? p.lead : lead)) { due.add(p); gone.add(p); }
             } else {
                 if (along >= p.at - 3) {
                     if (along <= p.at + p.until) due.add(p);
@@ -834,7 +860,7 @@ public class KnNav extends Plugin {
             }
         } else { limSeen = 0; limSeenN = 0; }
         boolean cam = false;
-        for (Prompt p : due) if (p.hazard && p.limit > 0 && kmh > p.limit + 5) cam = true;
+        for (Prompt p : due) if (p.limit > 0 && kmh > p.limit + 5) cam = true;
         if (lim > 0 && kmh > lim + tol) overCount++; else overCount = 0;
         if (warnOn && (cam || overCount >= 3) && now - lastWarnAt > 45000) {
             lastWarnAt = now;
