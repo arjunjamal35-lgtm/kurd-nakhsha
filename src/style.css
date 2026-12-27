@@ -445,6 +445,9 @@ input { -webkit-user-select: text; user-select: text; }
 .kw-apkup { position: absolute; z-index: 999; top: calc(84px + var(--safe-t)); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 16px; background: #0a6fd6; color: #fff; font-size: 14px; font-weight: 700; box-shadow: var(--shadow); }
 .kw-apkup span { flex: 1; }
 .kw-apkup-go { border: 0; border-radius: 12px; padding: 8px 14px; background: #fff; color: #0a6fd6; font: inherit; font-weight: 800; }
+.kw-apkup.loading { flex-wrap: wrap; } .kw-apkup b { font-size: 13px; font-variant-numeric: tabular-nums; }
+.kw-apkup-bar { flex-basis: 100%; height: 8px; border-radius: 99px; background: rgba(255,255,255,.3); overflow: hidden; }
+.kw-apkup-bar i { display: block; height: 100%; border-radius: 99px; background: #fff; transition: width .25s; }
 .kw-apkup-x { border: 0; background: transparent; color: #fff; padding: 4px; display: grid; place-items: center; }
 /* v46: checkpoint waiting time on the checkpoint card */
 .kw-pop-wait { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }

@@ -33,7 +33,7 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.22'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = '1.23'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -55,13 +55,14 @@ const distKey = (t) => (t >= 1000 ? `in_${t / 1000}km` : `in_${t}`);
 const usableDist = (list) => { const rec = list.filter((t) => hasClip(distKey(t))); return CLIP_DIST.some((t) => hasClip(distKey(t))) ? rec : list; };
 const matchingClip = (d) => { const pool = usableDist(CLIP_DIST); if (!pool.length) return null; const t = pool.reduce((a, b) => (Math.abs(b - d) < Math.abs(a - d) ? b : a)); return Math.abs(t - d) <= Math.max(20, d * 0.15) ? t : null; };
 import VoiceStudio from './VoiceStudio.jsx';
+import AppUpdateBar, { useAppUpdate } from './AppUpdate.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '100'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '102'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
-const LATEST_APK_BUILD = 24; // v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
+const LATEST_APK_BUILD = 25; // v102: build 25 (1.23): the app downloads its own updates and opens Android's install window (KnUpdate). v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
 // where the map opens: the user's last known place (any city in Iraq), or Sulaymaniyah the very first time
 const DEFAULT_CENTER = (() => {
   try { const p = JSON.parse(localStorage.getItem('kw-last-pos')); if (Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) return p; } catch { /* ignore */ }
@@ -1672,7 +1673,11 @@ function App() {
   // v57: the news card asks for an app update when this app can't keep the map, or is older than the newest
   const newsOldApp = NATIVE && (!offlineSupported || apkBehind);
   // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
-  const openApkDownload = () => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; };
+  const openApkPage = useCallback(() => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; }, []);
+  // v102: app 1.23+: the update comes down inside the app, with a bar; older apps open the page above
+  const KnUpdate = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnUpdate') ? nativePlugin('KnUpdate') : null), []);
+  const appUpdate = useAppUpdate(KnUpdate, openApkPage);
+  const openApkDownload = () => { setApkSnooze(0); appUpdate.start(); };
   useEffect(() => {
     let stop = false;
     const check = async () => {
@@ -3875,13 +3880,7 @@ function App() {
           </div>
         </div>
       )}
-      {apkOld && !nav && (
-        <div className="kw-apkup" role="alert">
-          <span>📲 وەشانێکی نوێی ئەپەکە هەیە</span>
-          <button className="kw-apkup-go" onClick={openApkDownload}>نوێکردنەوە</button>
-          <button className="kw-apkup-x" onClick={() => setApkSnooze(Date.now())} aria-label="داخستن"><X size={18} /></button>
-        </div>
-      )}
+      {!nav && (apkOld || appUpdate.st.state === 'downloading') && <AppUpdateBar up={{ ...appUpdate, start: openApkDownload }} onClose={() => setApkSnooze(Date.now())} />}
       {toast && <div className={`kw-toast ${toast.kind}`} key={toast.t} {...(mode === 'blind' ? { 'aria-hidden': true } : { role: toast.kind === 'err' ? 'alert' : 'status', 'aria-live': toast.kind === 'err' ? 'assertive' : 'polite' })}>{toast.kind === 'err' ? <AlertTriangle size={17} /> : toast.kind === 'warn' ? <Route size={17} /> : <ThumbsUp size={17} />}{toast.text}</div>}
     </div>
   );

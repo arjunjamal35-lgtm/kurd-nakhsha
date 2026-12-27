@@ -1,5 +1,5 @@
 // Adds what the app needs to keep GPS + alerts running with the screen locked
-import { readFileSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync } from 'node:fs';
 const f = 'android/app/src/main/AndroidManifest.xml';
 let x = readFileSync(f, 'utf8');
 const perms = [
@@ -13,10 +13,22 @@ const perms = [
   'android.permission.RECORD_AUDIO',
   'android.permission.MODIFY_AUDIO_SETTINGS',
   'android.permission.BLUETOOTH',
+  'android.permission.REQUEST_INSTALL_PACKAGES', // v102: the app's own update (KnUpdate)
   'android.permission.VIBRATE', // v82: vibration in the «نابینا» mode (the page and KnNav)
 ];
 const add = perms.filter((p) => !x.includes(`"${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`).join('\n');
 x = x.replace(/(\s*)<application/, `\n${add}\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />$1<application`);
+// v102: KnUpdate hands the downloaded APK to Android through the file provider Capacitor puts in the manifest
+if (!x.includes('.fileprovider"')) {
+  x = x.replace(/(\n\s*)<\/application>/, `$1    <provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>$1</application>`);
+}
+mkdirSync('android/app/src/main/res/xml', { recursive: true });
+writeFileSync('android/app/src/main/res/xml/file_paths.xml', `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <cache-path name="my_cache_images" path="." />
+</paths>
+`);
 // open shared locations in this app: geo: links (WhatsApp, Telegram…), Google Maps links, and our own links
 const filters = `
             <intent-filter>
@@ -105,6 +117,8 @@ copyFileSync('native/KnAudio.java', `${javaDir}/KnAudio.java`);
 copyFileSync('native/KnOffline.java', `${javaDir}/KnOffline.java`);
 // v54: spoken directions keep going with the screen locked (see native/KnNav.java)
 copyFileSync('native/KnNav.java', `${javaDir}/KnNav.java`);
+// v102: the app downloads its own update and opens Android's install window
+copyFileSync('native/KnUpdate.java', `${javaDir}/KnUpdate.java`);
 writeFileSync(`${javaDir}/MainActivity.java`, `package com.barzan.kurdnakhsha;
 
 import android.os.Build;
@@ -119,6 +133,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(KnAudio.class);
         registerPlugin(KnOffline.class);
         registerPlugin(KnNav.class);
+        registerPlugin(KnUpdate.class);
         super.onCreate(savedInstanceState);
         // v54: ask Android to keep the map page running when the screen is off (it may still slow it down)
         try {
