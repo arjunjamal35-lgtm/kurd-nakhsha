@@ -318,4 +318,4 @@ if [ "$SITE_OK" = 0 ]; then
   exit 1
 fi
 [ -n "$APPCH" ] && printf '\n📱 APKی نوێ لە Downloads ـە: Kurd-Nakhsha-new.apk ، بیکەرەوە و دایبمەزرێنە.\n'
-printf '\n✅ تەواو. لە ئەپەکەدا مێنیو ☰ بکەرەوە، دەبێت بنووسرێت: web %s\n' "$WANT"
+printf '\n✅ تەواو. لە ئەپەکەدا مێنیو ☰ بکەرەوە و پەنجە لە v.0.1 بدە، دەبێت بنووسرێت: web %s\n' "$WANT"

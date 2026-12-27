@@ -69,7 +69,7 @@
   </div>
 
   <div class="steps" style="margin-top:22px;background:rgba(26,140,255,.1);border-color:rgba(26,140,255,.4)">
-    <b id="newsHead">✨ نوێ لە وەشانی 1.15:</b>
+    <b id="newsHead">✨ نوێ لە <bdi>v.0.1</bdi>:</b>
     <ul id="newsList" style="margin:8px 0 0;padding-inline-start:20px">
       <li>🔒 بە شاشەی قوفڵکراویش ڕێنمایی، سنووری خێرایی و «خێراییت زۆرە» دەڵێت <small style="color:#9fb3d1">(ئەندرۆید)</small></li>
       <li>🏙️ 3D: نەخشەی لار و بینای سێ ڕەهەندی، بێ وەستان بە ڕێگای درێژیشەوە</li>
@@ -114,6 +114,7 @@
     document.getElementById('tI').classList.toggle('on', ios);
     document.getElementById('tA').classList.toggle('on', !ios);
   }
+  var SHOWN = '\u2066v.0.1\u2069'; // v106: the version people see (the same as SHOWN_VERSION in src/main.jsx)
   var ua = navigator.userAgent;
   var isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (/FBAN|FBAV|FB_IAB|Instagram|Line\//.test(ua)) document.body.classList.add('inapp');
@@ -127,14 +128,13 @@
     if (typeof a.url === 'string' && GH.test(a.url) && /\.apk$/.test(a.url)) url = a.url;
     else if (typeof m.base === 'string' && GH.test(m.base)) url = m.base.replace(/\/releases\/.*$/, '/releases/latest/download/Kurd-Nakhsha.apk');
     if (url) document.getElementById('dl').href = url;
-    if (a.version) document.getElementById('ver').textContent = 'بە بێبەرامبەر · وەشانی ' + String(a.version).replace(/[^0-9.]/g, '');
+    document.getElementById('ver').textContent = 'بە بێبەرامبەر · ' + SHOWN; // v106
   });
   // v60: the "what's new" box takes its version from /apk.json and /version.json and its lines from
   // /news.json, so it changes by itself with each new version.
   Promise.all([getJson('/apk.json'), getJson('/version.json'), getJson('/news.json')]).then(function (x) {
     var a = x[0] || {}, v = x[1] || {}, n = x[2] || {};
-    var app = String(a.version || '').replace(/[^0-9.]/g, ''), web = String(v.v || '').replace(/[^0-9]/g, '');
-    var head = '✨ نوێ لە وەشانی ' + (app || '1.15') + (web ? ' · وێب ' + web : '') + ':';
+    var head = '✨ نوێ لە ' + SHOWN + ':';
     document.getElementById('newsHead').textContent = head;
     if (!Array.isArray(n.items) || !n.items.length) return;
     var ul = document.getElementById('newsList');

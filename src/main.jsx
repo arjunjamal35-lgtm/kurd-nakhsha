@@ -33,7 +33,8 @@ import { startCompass, compassNow, compassSoon, clockOf, clockKey, clockWord, VI
 const esc = (v) => String(v ?? '').replace(/[&<>"'`]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c]));
 
 const DEV_NAME = 'بەرزان جمال';
-const SHOWN_VERSION = '1.24'; // the number people see under WhatsApp (v.1); v75: in the Android app the installed app's own number is shown
+const SHOWN_VERSION = 'v.0.1'; // v106: what people see for the app and for the web (menu; also in public/download.html). The real numbers
+// (APP_VERSION below, public/apk.json) keep counting up, because updates go by them; a tap on the text shows them
 // inside the Android app (Capacitor) GPS runs in a foreground service: it keeps going with the screen locked
 const NATIVE = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 // find a native plugin whichever way this Capacitor version exposes it
@@ -59,7 +60,7 @@ import AppUpdateBar, { useAppUpdate } from './AppUpdate.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '105'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '106'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 26; // v105: build 26 (1.24): with the screen locked and no route, a camera passed before is said again on the way back. v102: build 25 (1.23): the app downloads its own updates and opens Android's install window (KnUpdate). v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -3834,7 +3835,7 @@ function App() {
                   <span className="kw-wa-ic"><MessageCircle size={22} /><Phone size={10} /></span>
                   <span>WhatsApp</span>
                 </a>
-                <small className="kw-ver" dir="ltr">v.{(NATIVE && /^\d+\.\d+/.exec(apkMine?.version || '')?.[0]) || SHOWN_VERSION} · web {APP_VERSION}</small>
+                <small className="kw-ver" dir="ltr" onClick={(e) => { e.preventDefault(); e.stopPropagation(); flash(`${NATIVE ? `app ${apkMine?.version || '?'} · ` : ''}web ${APP_VERSION}`); }}>{SHOWN_VERSION} · web {SHOWN_VERSION}</small>
               </div>
             </div>
 
