@@ -59,7 +59,7 @@ import AppUpdateBar, { useAppUpdate } from './AppUpdate.jsx';
 import './style.css';
 
 /* ---------------- constants ---------------- */
-const APP_VERSION = '102'; // shown as v1, v2, v3 … — add 1 on every update
+const APP_VERSION = '103'; // shown as v1, v2, v3 … — add 1 on every update
 // newest Android app build. v46: the real number comes from public/apk.json (the same file the APK
 // build reads), this is only used until that file has loaded. Installed apps with an older build show a notice.
 const LATEST_APK_BUILD = 25; // v102: build 25 (1.23): the app downloads its own updates and opens Android's install window (KnUpdate). v100: build 24 (1.22): with the screen locked, a camera is said 500 m and 200 m before it. v97: build 23 (1.21): with the screen locked, the turns after coming back on the same road (a stop in a dead-end road, a U-turn) are said. v92: build 22 (1.20): with the screen locked and no route, a camera or speed bump is said only when it is on the road the car is driving, not in a side street or a parallel road. v90: build 21 (1.19): Android's own voice is Arabic before Persian, with the Kurdish letters made readable for it. v89: build 20 (1.18): the «نابینا» mode ignores a rough GPS fix with the screen locked, and two quick presses of a volume button ask «لە کوێم؟» / repeat. v84: build 19 (1.17) vibrates through Android itself also with the screen on. v82: build 18 (1.16) vibrates for the «نابینا» mode, also with the screen locked. v79: build 17 (1.15) keeps waiting for the car when two prompts come close together, and Bluetooth without hands-free stays as music. v78: build 16 (1.14) fixes the phone staying awake after arriving, waits for the car's call audio, and a locked-screen voice that could stop for good. v74: build 15 (1.13) keeps the phone from staying awake while parked after a trip, and the map download keeps going with the screen off. v73: build 14 (1.12) warns for cameras and the other reports with the screen locked also without a route. v67: build 13 (1.11) fixes a rare stop of the locked-screen voice. v66: build 12 (1.10) says the speed limits too with the screen locked. v52: build 7 adds the offline map of Iraq (KnOffline). v53: build 8 adds routes and search without internet. v54: build 9 keeps speaking with the screen locked (KnNav). build 10 was the broken 1.8; v57: build 11 (1.9) replaces it, same native code as build 9
@@ -1672,9 +1672,9 @@ function App() {
   const apkOld = apkBehind && Date.now() - apkSnooze > APK_REMIND; // checked again every minute (clockTick)
   // v57: the news card asks for an app update when this app can't keep the map, or is older than the newest
   const newsOldApp = NATIVE && (!offlineSupported || apkBehind);
-  // opens the download page in Chrome (an http:// link leaves the app; the site sends it on to https)
-  const openApkPage = useCallback(() => { location.href = 'http://kurdwaze-barzan.vercel.app/download.html'; }, []);
-  // v102: app 1.23+: the update comes down inside the app, with a bar; older apps open the page above
+  // opens the download in Chrome (an http:// link leaves the app; the site sends it on to https)
+  const openApkPage = useCallback(() => { location.href = 'http://kurdwaze-barzan.vercel.app/get/Kurd-Nakhsha.apk'; }, []); // v103: starts the download in Chrome at once (vercel.json sends it to the newest release)
+  // v102: app 1.23+: the update comes down inside the app, with a bar; older apps download it in Chrome
   const KnUpdate = useMemo(() => (NATIVE && window.Capacitor.isPluginAvailable?.('KnUpdate') ? nativePlugin('KnUpdate') : null), []);
   const appUpdate = useAppUpdate(KnUpdate, openApkPage);
   const openApkDownload = () => { setApkSnooze(0); appUpdate.start(); };

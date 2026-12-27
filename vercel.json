@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/get/Kurd-Nakhsha.apk",
+      "destination": "https://github.com/arjunjamal35-lgtm/kurd-nakhsha/releases/latest/download/Kurd-Nakhsha.apk",
+      "permanent": false
+    }
+  ],
   "functions": {
     "api/hazards.js": {
       "maxDuration": 60
